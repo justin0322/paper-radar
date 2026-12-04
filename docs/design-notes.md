@@ -1,0 +1,64 @@
+# 設計筆記
+
+記錄 paper-radar 的設計原則、架構決策與實測結果。決策有變更時更新本檔並附日期。
+
+## 設計原則
+
+- **評估可重現**：所有評估數字都必須實際執行產生；固定隨機種子；標準答案（`relevant_ids`、`key_points`）經人工審核才標為 `confirmed`，評估只使用 confirmed 題目。
+- **回答必須有出處**：每個說法附 arXiv 編號；檢索不到佐證時明確拒答，不憑模型記憶作答。
+- **遵守 arXiv 使用規範**：請求間隔 ≥ 3 秒（`ArxivConfig` 會拒絕更小的值）；只使用 metadata 與摘要；不下載、不重新散布 PDF。
+- **全部本機執行**：embedding、向量資料庫、LLM 都跑在本機（Qdrant + Ollama），不依賴付費 API。
+- **設定與程式分離**：專案設定放 `config.yaml`，本機設定放 `.env`（不進 git），程式中不寫死金鑰或路徑。
+
+## 架構決策
+
+| 日期 | 決策 | 理由 |
+|---|---|---|
+| 2026-12-04 | 抓取用 **OAI-PMH**（`https://oaipmh.arxiv.org/oai`，`metadataPrefix=arXivRaw`），不用 search API | arXiv 建議大量 metadata 用 OAI-PMH；search API 深翻頁不穩；`arXivRaw` 含完整版本歷史 |
+| 2026-12-04 | set 用類別層級：`eess:eess:AS`、`cs:cs:SD`、`cs:cs:CL` | 已用 ListSets 確認存在，可避免抓整個 cs |
+| 2026-12-04 | 回補從 **2024-01-01** 起，按月切窗、每窗完成即存 checkpoint，可中斷續跑 | 涵蓋近三年研究；長時間抓取中斷時不必從頭來 |
+| 2026-12-04 | 三個分類**全部入庫**，關鍵字只做標記（`paper_tags`），改關鍵字用 `retag` | 調關鍵字不用重抓；避免評估時把「過濾失敗」誤算成「檢索失敗」 |
+| 2026-12-04 | SQLite 主鍵為不含版本號的 arXiv id；版本變大或 metadata 改變 → `needs_reindex=1` | 去重，且新版本只重新處理有變動的論文 |
+| 2026-12-04 | 一個時間窗一個 transaction；upsert 冪等 | 窗失敗就整窗回滾、不寫 checkpoint，重跑結果一致 |
+| 2026-12-04 | 不在抓取範圍內的論文用 `paper-radar add` 以 GetRecord 單篇加入，記在 `manual_papers` | 評估題目引用的論文可能在其他分類或更早年份 |
+| 2026-12-04 | 每日增量由 **Windows 工作排程器**呼叫 `wsl ... scripts/fetch_daily.sh` | WSL 閒置會關機，WSL 內的 cron 不可靠；`.ps1` 須存成 UTF-8 with BOM，否則 PowerShell 5.1 讀中文會亂碼 |
+| 2026-12-04 | Docker image 釘版本：`qdrant/qdrant:v1.20.3`、`ollama/ollama:0.40.21`；埠只綁 127.0.0.1 | 可重現、不對外開放 |
+
+## OAI-PMH 實測重點（2026-12-04）
+
+- `datestamp` 是 **metadata 最後異動日**，不是投稿日：舊論文改版或改 metadata 也會出現。以 datestamp ≥ 2024-01-01 回補，結果是「2024 起投稿的論文」的超集合；投稿日以 v1 日期（`first_submitted`）為準。
+- 每頁約 1,300 筆；`resumptionToken` 本身已是 URL 編碼字串，原樣或再編碼送回都可以。
+- 沒有資料時回 `<error code="noRecordsMatch">`，視為 0 筆，不是錯誤。
+- 刪除的紀錄 header 有 `status="deleted"`（`deletedRecord=persistent`）。
+- GetRecord 查無此 id 時回 `idDoesNotExist`。
+
+## 第一次回補結果（2026-12-04，datestamp 2024-01-01 ~ 2026-12-04）
+
+- 8 分鐘、151 次請求、0 錯誤；108 個窗全部完成。
+- 入庫 87,491 篇（其中 v1 投稿日 ≥ 2024-01-01 的有 82,587 篇；其餘是 2024 後改過 metadata 的舊論文）。
+- 各分類篇數：cs.CL 76,534、cs.SD 11,301、eess.AS 10,891（有重疊）。SQLite 約 221 MB。
+- 完整性抽查（2024-03，arXiv 官網列表 vs 資料庫）：eess.AS 213 vs 224、cs.SD 171 vs 178、cs.CL 1,644 vs 1,698。差異來自官網以公告日分月、資料庫以 v1 投稿日分月，沒有漏抓跡象。
+- 關鍵字命中：multimodal 9,682、retrieval 4,871、llm_agent 3,669、ser 723、speech_llm 396。
+
+## 評估題庫
+
+- 格式見 [`eval/questions/README.md`](../eval/questions/README.md)。每題中英各一筆（同一 `pair`），用來比較中文與英文提問的檢索差異。
+- 題目由 LLM 依資料庫內的論文摘要擬稿，經人工審核後才標為 `confirmed`；`source` 欄位記錄出處。
+- 含**拒答題**（`answerable: false`）：問資料庫中確實沒有的論文或資料集，並以全文比對確認所有摘要都沒有提到。用來測系統會不會編造答案。
+- 含**多篇相關**的題目，用來測 nDCG。
+- 已知限制：逐題人工標註難免漏標（撰寫後續題目時的覆蓋率檢查曾發現兩題漏標並補上）。正式評估時改用 TREC 式 pooling：合併各檢索設定的 top-k 結果，人工判斷相關性。
+
+## 開發環境（2026-12-04 驗證）
+
+- Windows 11 + WSL2 Ubuntu 24.04；repo 放在 WSL 檔案系統（不要放 `/mnt/c`，I/O 很慢）。
+- NVIDIA RTX 5060 Ti 16GB（sm_120）。WSL 內不裝 NVIDIA 驅動或 CUDA toolkit。
+- RTX 50 系列的 PyTorch 需 CUDA ≥ 12.8 的 wheel（已驗證 `torch 2.11.0+cu128`）。
+- 下載大型 wheel 時 `pypi.nvidia.com` 可能逾時，設 `UV_HTTP_TIMEOUT=300`。
+- Docker Engine（非 Docker Desktop）+ NVIDIA Container Toolkit；Qdrant 與 Ollama 以 Compose 服務執行。
+
+## 開發慣例
+
+- Python ≥ 3.11，套件管理用 uv，lockfile 要 commit。
+- type hints 必寫；`ruff check` 與 `ruff format --check` 要通過。
+- 單元測試**不連網路**：HTTP 用 `httpx.MockTransport`，XML 用 `tests/fixtures/` 的真實回應樣本；需要網路的測試標 `@pytest.mark.network`。
+- 所有功能由 `paper-radar` CLI（typer）提供。

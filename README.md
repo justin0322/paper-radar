@@ -3,7 +3,7 @@
 每天自動抓 arXiv 新論文（語音情緒辨識、speech／LLM 相關），用中文提問、回答附 arXiv 編號、
 找不到佐證就拒答的本機問答助理。全部在本機執行（Ollama + Qdrant），不需要付費 API。
 
-> 開發中。目前完成：**資料管線**（OAI-PMH 抓取、SQLite 去重與版本更新、回補、每日增量）。
+> 開發中。目前完成：**資料管線**（OAI-PMH 抓取、SQLite 去重與版本更新、回補、每日增量）與**評估題庫**（30 組中英對照題）。
 
 ## 架構（目前）
 
@@ -84,12 +84,15 @@ uv run pytest                  # 單元測試（不連網路）
 uv run ruff check . && uv run ruff format --check .
 ```
 
+設計原則、架構決策與實測紀錄見 [docs/design-notes.md](docs/design-notes.md)。
+
 ## 路線圖
 
-- [x] 資料管線
-- [ ] 向量化、混合檢索、Ollama 問答（附出處、拒答）、簡易介面、前 30 題評估題
-- [ ] rerank、評估（Recall@k / MRR / nDCG、引用正確率、拒答；bootstrap CI + Wilcoxon）
-- [ ] Agent 工具、MCP server、每週摘要、GitHub Actions
+- [x] 資料管線：OAI-PMH 回補與每日增量、SQLite 去重與版本追蹤、手動加入論文
+- [x] 評估題庫：30 組中英對照題（含拒答題、多篇相關題），人工審核後才納入評估
+- [ ] 檢索與問答：bge-m3 dense+sparse 向量化、Qdrant 混合檢索、Ollama 生成（附出處、拒答）、簡易介面
+- [ ] Rerank 與完整評估：Recall@k / MRR / nDCG、引用正確率、拒答正確率；比較 dense / sparse / hybrid / hybrid+rerank 與中英提問；bootstrap CI + Wilcoxon
+- [ ] Agent 工具、MCP server、新論文摘要、GitHub Actions CI
 
 ## 資料使用
 
