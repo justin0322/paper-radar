@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/" 
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.openarchives.org/OAI/2.0/ http://www.openarchives.org/OAI/2.0/OAI-PMH.xsd">
+    <responseDate>2026-12-04T07:25:13Z</responseDate>
+                <request verb="ListRecords" metadataPrefix="arXivRaw" from="2026-11-02" until="2026-11-02" set="cs:cs:SD">http://oaipmh.arxiv.org/oai</request>
+
+
+    <ListRecords>
+<record>
+                <header>
+        <identifier>oai:arXiv.org:2508.07375</identifier>
+        <datestamp>2026-11-02</datestamp>
+            <setSpec>cs:cs:CL</setSpec>
+            <setSpec>cs:cs:SD</setSpec>
+            <setSpec>eess:eess:AS</setSpec>
+    </header>
+
+            <metadata>
+                        <arXivRaw xmlns="http://arxiv.org/OAI/arXivRaw/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://arxiv.org/OAI/arXivRaw/ https://oaipmh.arxiv.org/OAI/arXivRaw.xsd">
+        <id>2508.07375</id>
+        <submitter>Wenqian Cui Mr.</submitter>
+            <version version="v1">
+                <date>Sun, 10 Aug 2025 14:49:43 GMT</date>
+                <size>883kb</size>
+            </version>
+            <version version="v2">
+                <date>Tue, 20 Jan 2026 03:15:38 GMT</date>
+                <size>878kb</size>
+            </version>
+            <version version="v3">
+                <date>Wed, 17 Jun 2026 11:57:00 GMT</date>
+                <size>886kb</size>
+            </version>
+        <title>TurnGuide: Enhancing Meaningful Full Duplex Spoken Interactions via Dynamic Turn-Level Text-Speech Interleaving</title>
+        <authors>Wenqian Cui and Lei Zhu and Xiaohui Li and Zhihan Guo and Haoli Bai and Lu Hou and Irwin King</authors>
+        <categories>cs.CL cs.SD eess.AS</categories>
+            <comments>Interspeech 2026 Long Paper Track</comments>
+            <journal-ref>Proceedings of Interspeech 2026, pp. 5962-5970</journal-ref>
+            <doi>10.21437/Interspeech.2026-1141</doi>
+            <license>http://creativecommons.org/licenses/by/4.0/</license>
+            <abstract>Full-Duplex Speech Language Models (FD-SLMs) are specialized foundation models designed to enable natural, real-time spoken interactions by modeling complex conversational turn-taking such as interruptions, backchannels, and overlapping speech. End-to-end (e2e) FD-SLMs leverage real-world double-channel conversational data to capture nuanced two-speaker dialogue patterns for human-like interactions, but their conversational abilities often degrade compared to pure-text conversation due to prolonged speech sequences and limited high-quality spoken dialogue data. Although interleaved text-speech generation could mitigate this degradation, integrating discrete text tokens into continuous double-channel audio streams could disrupt the precise time alignment required for fluid interaction. To address this, we propose TurnGuide, a novel text-speech interleaved generation approach for e2e FD-SLMs that dynamically segments assistant speech into dialogue turns and interleaves turn-level text and speech generation. This approach allows FD-SLMs to integrate the semantic intelligence of LLMs without compromising the natural acoustic flow. Extensive experiments show that TurnGuide not only significantly improves e2e FD-SLMs to produce semantically meaningful, coherent speech but also achieves state-of-the-art performance on various turn-taking events. Demos are available at https://dreamtheater123.github.io/TurnGuide-Demo/. Code is available at https://github.com/dreamtheater123/TurnGuide.</abstract>
+    </arXivRaw>
+
+            </metadata>
+        </record>
+<resumptionToken/>
+    </ListRecords>
+</OAI-PMH>

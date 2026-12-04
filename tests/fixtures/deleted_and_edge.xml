@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <responseDate>2026-12-04T00:00:00Z</responseDate>
+  <request verb="ListRecords">https://oaipmh.arxiv.org/oai</request>
+  <ListRecords>
+    <record>
+      <header status="deleted">
+        <identifier>oai:arXiv.org:2401.99999</identifier>
+        <datestamp>2026-11-30</datestamp>
+        <setSpec>cs:cs:CL</setSpec>
+      </header>
+    </record>
+    <record>
+      <header>
+        <identifier>oai:arXiv.org:cs/0112017</identifier>
+        <datestamp>2026-11-30</datestamp>
+        <setSpec>cs:cs:CL</setSpec>
+      </header>
+      <metadata>
+        <arXivRaw xmlns="http://arxiv.org/OAI/arXivRaw/">
+          <id>cs/0112017</id>
+          <submitter>Test Submitter</submitter>
+          <version version="v2">
+            <date>Mon, 07 Jan 2002 10:00:00 GMT</date>
+            <size>20kb</size>
+          </version>
+          <version version="v1">
+            <date>Fri, 14 Dec 2001 09:30:00 GMT</date>
+            <size>18kb</size>
+          </version>
+          <title>A Multi-Line
+            Title About   Speech Emotion
+            Recognition</title>
+          <authors>A. Smith (MIT, USA), B. Lee and C. Wu</authors>
+          <categories>cs.CL cs.SD</categories>
+          <journal-ref>Proc. Test Conf. 2002</journal-ref>
+          <doi>10.1000/test.0001</doi>
+          <abstract>  We study emotional speech with a fragment-based model.  </abstract>
+        </arXivRaw>
+      </metadata>
+    </record>
+    <resumptionToken completeListSize="2" cursor="0"></resumptionToken>
+  </ListRecords>
+</OAI-PMH>

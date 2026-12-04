@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/" 
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://www.openarchives.org/OAI/2.0/ http://www.openarchives.org/OAI/2.0/OAI-PMH.xsd">
+    <responseDate>2026-12-04T07:25:13Z</responseDate>
+                <request verb="ListRecords" metadataPrefix="arXivRaw" from="2026-11-02" until="2026-11-02" set="cs:cs:SD">http://oaipmh.arxiv.org/oai</request>
+
+
+    <ListRecords>
+<record>
+                <header>
+        <identifier>oai:arXiv.org:2408.12633</identifier>
+        <datestamp>2026-11-02</datestamp>
+            <setSpec>cs:cs:SD</setSpec>
+            <setSpec>eess:eess:AS</setSpec>
+            <setSpec>physics:physics:soc-ph</setSpec>
+    </header>
+
+            <metadata>
+                        <arXivRaw xmlns="http://arxiv.org/OAI/arXivRaw/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://arxiv.org/OAI/arXivRaw/ https://oaipmh.arxiv.org/OAI/arXivRaw.xsd">
+        <id>2408.12633</id>
+        <submitter>John McBride</submitter>
+            <version version="v1">
+                <date>Thu, 22 Aug 2024 13:51:11 GMT</date>
+                <size>5424kb</size>
+            </version>
+            <version version="v2">
+                <date>Sun, 15 Jun 2025 16:54:08 GMT</date>
+                <size>6365kb</size>
+            </version>
+            <version version="v3">
+                <date>Wed, 02 Jul 2025 11:45:18 GMT</date>
+                <size>6152kb</size>
+            </version>
+            <version version="v4">
+                <date>Wed, 15 Jul 2026 21:36:59 GMT</date>
+                <size>4661kb</size>
+            </version>
+            <version version="v5">
+                <date>Wed, 16 Sep 2026 08:58:39 GMT</date>
+                <size>4710kb</size>
+            </version>
+            <version version="v6">
+                <date>Thu, 29 Oct 2026 16:25:33 GMT</date>
+                <size>4834kb</size>
+            </version>
+        <title>Evolutionary modelling reveals melodic and harmonic constraints on global scale structure</title>
+        <authors>John M McBride, Steven Brown, Elizabeth Phillips, Patrick E Savage, Tsvi Tlusty</authors>
+        <categories>cs.SD eess.AS physics.soc-ph</categories>
+            <comments>16 pages, 4 figures, 3 pages of statistical reporting, 31 pages of supplementary information</comments>
+            <license>http://creativecommons.org/licenses/by-nc-sa/4.0/</license>
+            <abstract>Since antiquity, musical scales have been explained by harmony rather than melody. This view relies on the mathematically designed scales of a few traditions, and was never directly tested. Testing it requires cross-cultural data and a method that judges theories by what they get wrong as well as right. We provide both, modelling scale evolution across 1,314 scales from 96 countries. A Melody model explains the near-universal preference for step-sizes of 1-3 semitones, and matches independent data from melodies, singing, and psychoacoustics. Harmony does far less: it explains the music-theoretic scales, but in those measured from performance it adds only a weak bias towards fourths, fifths, and octaves. Harmony&#39;s importance has been overstated, likely due to the historical focus on music-theoretic rather than measured scales. Melody is the primary driver of global scale structure; harmonic constraints are less impactful and mainly reflect musicological theory over musical performance.</abstract>
+    </arXivRaw>
+
+            </metadata>
+        </record>
+<record>
+                <header>
+        <identifier>oai:arXiv.org:2505.15355</identifier>
+        <datestamp>2026-11-02</datestamp>
+            <setSpec>cs:cs:CL</setSpec>
+            <setSpec>cs:cs:LG</setSpec>
+            <setSpec>cs:cs:NE</setSpec>
+            <setSpec>cs:cs:SD</setSpec>
+            <setSpec>eess:eess:AS</setSpec>
+    </header>
+
+            <metadata>
+                        <arXivRaw xmlns="http://arxiv.org/OAI/arXivRaw/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://arxiv.org/OAI/arXivRaw/ https://oaipmh.arxiv.org/OAI/arXivRaw.xsd">
+        <id>2505.15355</id>
+        <submitter>Xabier De Zuazo</submitter>
+            <version version="v1">
+                <date>Wed, 21 May 2025 10:31:34 GMT</date>
+                <size>540kb</size>
+            </version>
+        <title>Decoding Phone Pairs from MEG Signals Across Speech Modalities</title>
+        <authors>Xabier de Zuazo, Eva Navas, Ibon Saratxaga, Mathieu Bourguignon and Nicola Molinaro</authors>
+        <categories>cs.CL cs.LG cs.NE cs.SD eess.AS</categories>
+            <comments>21 pages, 4 figures, 1 graphical abstract, submitted to Computer Speech and Language (special issue on Iberian Languages)</comments>
+            <acm-class>I.2.6; I.5.1</acm-class>
+            <journal-ref>Computer Speech &amp; Language, 99, 101939 (2026)</journal-ref>
+            <doi>10.1016/j.csl.2026.101939</doi>
+            <license>http://creativecommons.org/licenses/by/4.0/</license>
+            <abstract>Understanding the neural mechanisms underlying speech production is essential for both advancing cognitive neuroscience theory and developing practical communication technologies. In this study, we investigated magnetoencephalography signals to decode phones from brain activity during speech production and perception (passive listening and voice playback) tasks. Using a dataset comprising 17 participants, we performed pairwise phone classification, extending our analysis to 15 phonetic pairs. Multiple machine learning approaches, including regularized linear models and neural network architectures, were compared to determine their effectiveness in decoding phonetic information. Our results demonstrate significantly higher decoding accuracy during speech production (76.6%) compared to passive listening and playback modalities (~51%), emphasizing the richer neural information available during overt speech. Among the models, the Elastic Net classifier consistently outperformed more complex neural networks, highlighting the effectiveness of traditional regularization techniques when applied to limited and high-dimensional MEG datasets. Besides, analysis of specific brain frequency bands revealed that low-frequency oscillations, particularly Delta (0.2-3 Hz) and Theta (4-7 Hz), contributed the most substantially to decoding accuracy, suggesting that these bands encode critical speech production-related neural processes. Despite using advanced denoising methods, it remains unclear whether decoding solely reflects neural activity or if residual muscular or movement artifacts also contributed, indicating the need for further methodological refinement. Overall, our findings underline the critical importance of examining overt speech production paradigms, which, despite their complexity, offer opportunities to improve brain-computer interfaces to help individuals with severe speech impairments.</abstract>
+    </arXivRaw>
+
+            </metadata>
+        </record>
+<resumptionToken expirationDate='2026-12-05T00:00:00Z'>verb%3DListRecords%26metadataPrefix%3DarXivRaw%26from%3D2026-11-02%26until%3D2026-11-02%26set%3Dcs%253Acs%253ASD%26skip%3D2</resumptionToken>
+    </ListRecords>
+</OAI-PMH>
