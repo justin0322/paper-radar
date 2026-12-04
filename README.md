@@ -1,0 +1,84 @@
+# paper-radar
+
+每天自動抓 arXiv 新論文（語音情緒辨識、speech／LLM 相關），用中文提問、回答附 arXiv 編號、
+找不到佐證就拒答的本機問答助理。全部在本機執行（Ollama + Qdrant），不需要付費 API。
+
+> 開發中。目前完成：**資料管線**（OAI-PMH 抓取、SQLite 去重與版本更新、回補、每日增量）。
+
+## 架構（目前）
+
+```
+arXiv OAI-PMH (arXivRaw)
+   │  ≥3 秒間隔、503 Retry-After、指數退避、resumptionToken 翻頁
+   ▼
+parser ──► 類別過濾 (eess.AS / cs.SD / cs.CL) ──► 關鍵字標記（只標記不丟棄）
+   ▼
+SQLite：papers / paper_versions / paper_tags / harvest_windows（checkpoint）
+   │  arXiv id 去重；新版本或 metadata 改變 → needs_reindex=1
+   ▼
+（開發中）bge-m3 dense+sparse → Qdrant 混合檢索 → Ollama 生成（附出處、拒答）
+```
+
+## 需求
+
+- Windows 11 + WSL2（Ubuntu 24.04），或原生 Linux
+- NVIDIA GPU（RTX 50 系列需 CUDA ≥ 12.8 的 PyTorch；檢索階段才用到）
+- Docker Engine + NVIDIA Container Toolkit、[uv](https://docs.astral.sh/uv/)
+
+WSL 環境可用 `scripts/setup/install_wsl_tools.sh` 安裝，`scripts/setup/check_env.sh` 檢查（含 PyTorch + CUDA）。
+
+## 快速開始
+
+```bash
+git clone https://github.com/justin0322/paper-radar.git && cd paper-radar
+cp .env.example .env            # 可不改，全部有預設值
+uv sync                         # 安裝相依套件
+docker compose up -d            # 啟動 Qdrant 與 Ollama（GPU）
+uv run paper-radar check-env    # 檢查 GPU、Qdrant、Ollama、SQLite
+```
+
+## 資料管線指令
+
+```bash
+# 回補：預設從 config.yaml 的 backfill_start（2024-01-01）抓到今天，按月切窗。
+# 中斷後重跑會跳過已完成的窗。
+uv run paper-radar backfill
+uv run paper-radar backfill --since 2026-11-01 --set cs:cs:SD   # 只抓部分
+
+# 每日增量：從各 set 上次抓到的日期抓到今天（需先回補過）
+uv run paper-radar fetch-daily
+
+# 改了 config.yaml 的關鍵字後重新標記（不重抓）
+uv run paper-radar retag
+
+# 統計：總數、類別、關鍵字、每月投稿數
+uv run paper-radar stats
+```
+
+### 設計說明
+
+- **為什麼用 OAI-PMH 而不是 arXiv search API**：arXiv 建議大量抓 metadata 用 OAI-PMH；
+  search API 深翻頁不穩定；`arXivRaw` 格式附完整版本歷史，可直接判斷新版本。
+- **datestamp ≠ 投稿日**：OAI-PMH 依 metadata 最後異動日篩選，舊論文改版也會被抓到。
+  投稿日以 v1 日期（`first_submitted`）為準。
+- **全部入庫、關鍵字只標記**：調整關鍵字不必重抓，評估時也不會把「被過濾掉」誤算成「檢索失敗」。
+- **一個窗一個 transaction**：窗失敗就整窗回滾、不寫 checkpoint，重跑時重抓該窗；upsert 冪等。
+
+## 開發
+
+```bash
+uv run pytest                  # 單元測試（不連網路）
+uv run ruff check . && uv run ruff format --check .
+```
+
+## 路線圖
+
+- [x] 資料管線
+- [ ] 向量化、混合檢索、Ollama 問答（附出處、拒答）、簡易介面、前 30 題評估題
+- [ ] rerank、評估（Recall@k / MRR / nDCG、引用正確率、拒答；bootstrap CI + Wilcoxon）
+- [ ] Agent 工具、MCP server、每週摘要、GitHub Actions
+
+## 資料使用
+
+只使用 arXiv metadata 與摘要（arXiv metadata 以 CC0 釋出），不下載、不重新散布 PDF。
+請求間隔遵守 arXiv 規範（≥ 3 秒）。
