@@ -53,7 +53,7 @@
 - Windows 11 + WSL2 Ubuntu 24.04；repo 放在 WSL 檔案系統（不要放 `/mnt/c`，I/O 很慢）。
 - NVIDIA RTX 5060 Ti 16GB（sm_120）。WSL 內不裝 NVIDIA 驅動或 CUDA toolkit。
 - RTX 50 系列的 PyTorch 需 CUDA ≥ 12.8 的 wheel（已驗證 `torch 2.11.0+cu128`）。
-- 下載大型 wheel 時 `pypi.nvidia.com` 可能逾時，設 `UV_HTTP_TIMEOUT=300`。
+- 下載大型 wheel 時 `pypi.nvidia.com` 可能逾時，執行時加上 `UV_HTTP_TIMEOUT=300`（uv 不會讀 `.env`，要在 shell 設定）。
 - Docker Engine（非 Docker Desktop）+ NVIDIA Container Toolkit；Qdrant 與 Ollama 以 Compose 服務執行。
 
 ## 開發慣例

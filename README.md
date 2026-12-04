@@ -31,11 +31,13 @@ WSL 環境可用 `scripts/setup/install_wsl_tools.sh` 安裝，`scripts/setup/ch
 
 ```bash
 git clone https://github.com/justin0322/paper-radar.git && cd paper-radar
-cp .env.example .env            # 可不改，全部有預設值
 uv sync                         # 安裝相依套件
 docker compose up -d            # 啟動 Qdrant 與 Ollama（GPU）
 uv run paper-radar check-env    # 檢查 GPU、Qdrant、Ollama、SQLite
 ```
+
+所有設定都有預設值，不需要 `.env`；要改資料目錄或服務位址時，再參考 `.env.example` 建立 `.env`。
+下載大型 wheel（如 PyTorch）時若 `pypi.nvidia.com` 逾時，可加長 uv 的逾時：`UV_HTTP_TIMEOUT=300 uv sync`。
 
 ## 資料管線指令
 
