@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+
+# 環境與機密
+.env
+
+# 資料（SQLite、checkpoint、快取、Qdrant/Ollama volume 不進 git）
+data/
+*.sqlite
+*.sqlite3
+*.db
+
+# 評估輸出：結果報告另外挑選後再 commit
+eval/results/*
+!eval/results/.gitkeep
+
+# 編輯器 / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

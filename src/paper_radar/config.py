@@ -1,0 +1,64 @@
+"""設定載入：config.yaml（可 commit 的專案設定）＋環境變數／.env（本機路徑與服務位址）。"""
+
+from __future__ import annotations
+
+from datetime import date
+from pathlib import Path
+
+import yaml
+from pydantic import BaseModel, Field, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+ARXIV_MIN_INTERVAL_S = 3.0
+
+
+class ArxivConfig(BaseModel):
+    oai_base_url: str = "https://oaipmh.arxiv.org/oai"
+    sets: list[str] = Field(default_factory=lambda: ["eess:eess:AS", "cs:cs:SD", "cs:cs:CL"])
+    categories: list[str] = Field(default_factory=lambda: ["eess.AS", "cs.SD", "cs.CL"])
+    min_request_interval_s: float = ARXIV_MIN_INTERVAL_S
+    max_retries: int = Field(default=6, ge=0)
+    timeout_s: float = Field(default=180, gt=0)
+    user_agent: str = "paper-radar/0.1 (personal research tool)"
+    backfill_start: date = date(2024, 1, 1)
+
+    @field_validator("min_request_interval_s")
+    @classmethod
+    def _respect_arxiv_policy(cls, v: float) -> float:
+        if v < ARXIV_MIN_INTERVAL_S:
+            raise ValueError(
+                f"min_request_interval_s={v} 違反 arXiv 規範（至少 {ARXIV_MIN_INTERVAL_S} 秒）"
+            )
+        return v
+
+
+class ProjectConfig(BaseModel):
+    """config.yaml 的內容。"""
+
+    arxiv: ArxivConfig = Field(default_factory=ArxivConfig)
+    keywords: dict[str, list[str]] = Field(default_factory=dict)
+
+
+class Settings(BaseSettings):
+    """環境變數（前綴 PAPER_RADAR_），也會讀 .env。"""
+
+    model_config = SettingsConfigDict(
+        env_prefix="PAPER_RADAR_", env_file=".env", env_file_encoding="utf-8", extra="ignore"
+    )
+
+    data_dir: Path = Path("data")
+    db_path: Path | None = None
+    config_path: Path = Path("config.yaml")
+    qdrant_url: str = "http://localhost:6333"
+    ollama_url: str = "http://localhost:11434"
+
+    @property
+    def resolved_db_path(self) -> Path:
+        return self.db_path if self.db_path is not None else self.data_dir / "paper_radar.sqlite"
+
+
+def load_project_config(path: Path) -> ProjectConfig:
+    if not path.exists():
+        raise FileNotFoundError(f"找不到設定檔：{path}")
+    raw = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    return ProjectConfig.model_validate(raw)

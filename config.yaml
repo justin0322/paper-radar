@@ -1,0 +1,58 @@
+# paper-radar 設定檔（可 commit，不放金鑰；金鑰與本機路徑放 .env）
+
+arxiv:
+  oai_base_url: https://oaipmh.arxiv.org/oai
+  # OAI-PMH set：類別層級的 set，跨列（cross-list）的論文也會出現在對應 set
+  sets:
+    - eess:eess:AS
+    - cs:cs:SD
+    - cs:cs:CL
+  # 入庫條件：categories 欄位至少含一個以下類別
+  categories: [eess.AS, cs.SD, cs.CL]
+  # arXiv API 規範：請求間隔至少 3 秒（程式會拒絕小於 3 的值）
+  min_request_interval_s: 3.0
+  max_retries: 6
+  timeout_s: 180
+  user_agent: "paper-radar/0.1 (personal research tool)"
+  backfill_start: 2024-01-01
+
+# 關鍵字標記：只做標記、不在抓取時丟棄論文。
+# 比對 title + abstract，大小寫不敏感，以字詞邊界比對（"rag" 不會命中 "fragment"）。
+# 改完後執行 `paper-radar retag` 重新標記，不需要重抓。
+keywords:
+  ser:
+    - speech emotion recognition
+    - emotion recognition from speech
+    - emotional speech
+    - speech emotion
+    - vocal emotion
+    - paralinguistic
+    - affective computing
+  multimodal:
+    - multimodal
+    - multi-modal
+    - audio-visual
+    - audio-language
+    - vision-language
+  speech_llm:
+    - speech language model
+    - spoken language model
+    - speech llm
+    - audio llm
+    - audio language model
+    - speech foundation model
+  llm_agent:
+    - llm agent
+    - llm-based agent
+    - language agent
+    - agentic
+    - tool use
+    - tool-use
+    - function calling
+  retrieval:
+    - retrieval-augmented
+    - rag
+    - rerank
+    - reranking
+    - dense retrieval
+    - hybrid retrieval
