@@ -1,9 +1,21 @@
 # paper-radar
 
-每天自動抓 arXiv 新論文（語音情緒辨識、speech／LLM 相關），用中文提問、回答附 arXiv 編號、
-找不到佐證就拒答的本機問答助理。全部在本機執行（Ollama + Qdrant），不需要付費 API。
+[![CI](https://github.com/justin0322/paper-radar/actions/workflows/ci.yml/badge.svg)](https://github.com/justin0322/paper-radar/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)
 
-> 開發中。目前完成：**資料管線**（OAI-PMH 抓取、SQLite 去重與版本更新、回補、每日增量）與**評估題庫**（30 組中英對照題）。
+> **English summary** — paper-radar is a fully local research assistant that tracks new arXiv papers
+> in speech / speech emotion recognition (eess.AS, cs.SD, cs.CL). It harvests metadata daily via
+> OAI-PMH into SQLite, and is being extended with bge-m3 hybrid retrieval (Qdrant) and a local LLM
+> (Ollama) that answers in Chinese or English, cites arXiv IDs for every claim, and refuses when
+> there is no supporting evidence. Retrieval quality is evaluated on a human-reviewed bilingual
+> question set (Recall@k, MRR, nDCG, citation and refusal correctness). No paid APIs.
+> **Status:** data pipeline and evaluation set are done; retrieval and QA are in progress.
+
+追蹤 arXiv 語音／語音情緒辨識新論文的本機問答助理。目標是：用中文提問、回答的每個說法附 arXiv 編號、
+找不到佐證就拒答。全部在本機執行（Ollama + Qdrant），不需要付費 API。
+
+> 開發中。目前完成：**資料管線**（OAI-PMH 抓取、SQLite 去重與版本更新、回補、每日增量）與**評估題庫**（30 組中英對照題）；檢索與問答進行中。
 
 ## 架構（目前）
 
@@ -94,9 +106,11 @@ uv run ruff check . && uv run ruff format --check .
 - [x] 評估題庫：30 組中英對照題（含拒答題、多篇相關題），人工審核後才納入評估
 - [ ] 檢索與問答：bge-m3 dense+sparse 向量化、Qdrant 混合檢索、Ollama 生成（附出處、拒答）、簡易介面
 - [ ] Rerank 與完整評估：Recall@k / MRR / nDCG、引用正確率、拒答正確率；比較 dense / sparse / hybrid / hybrid+rerank 與中英提問；bootstrap CI + Wilcoxon
-- [ ] Agent 工具、MCP server、新論文摘要、GitHub Actions CI
+- [x] GitHub Actions CI：每次 push 執行 ruff 與離線單元測試（Python 3.11／3.12）
+- [ ] Agent 工具、MCP server、新論文摘要
 
 ## 資料使用
 
 只使用 arXiv metadata 與摘要（arXiv metadata 以 CC0 釋出），不下載、不重新散布 PDF。
+程式碼以 [MIT License](LICENSE) 釋出。
 請求間隔遵守 arXiv 規範（≥ 3 秒）。
