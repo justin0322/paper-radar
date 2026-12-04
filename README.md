@@ -55,6 +55,19 @@ uv run paper-radar retag
 uv run paper-radar stats
 ```
 
+### 每日排程（Windows + WSL）
+
+WSL 閒置時會自動關機，所以由 Windows 工作排程器每天叫醒 WSL 執行 `scripts/fetch_daily.sh`
+（log：`data/logs/fetch-daily-YYYY-MM.log`）。只在登入時執行、不需系統管理員權限；錯過時間會在下次登入後補跑。
+
+```powershell
+# 註冊（預設每天 09:00）；-Time 10:30 可改時間，-Unregister 移除
+powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu-24.04\home\<user>\projects\paper-radar\deploy\windows\register_daily_task.ps1
+```
+
+arXiv 約在台灣時間 09:00 公告新論文，OAI-PMH 可能稍晚才更新；增量每次會從上次抓到的日期（含當天）
+重抓，所以當天沒趕上的紀錄隔天會補到。原生 Linux 可直接用 cron 執行 `scripts/fetch_daily.sh`。
+
 ### 設計說明
 
 - **為什麼用 OAI-PMH 而不是 arXiv search API**：arXiv 建議大量抓 metadata 用 OAI-PMH；
