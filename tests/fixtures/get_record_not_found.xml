@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<OAI-PMH xmlns="http://www.openarchives.org/OAI/2.0/">
+  <responseDate>2026-12-04T00:00:00Z</responseDate>
+  <request verb="GetRecord" identifier="oai:arXiv.org:9999.99999" metadataPrefix="arXivRaw">https://oaipmh.arxiv.org/oai</request>
+  <error code="idDoesNotExist">Malformed or unknown identifier</error>
+</OAI-PMH>

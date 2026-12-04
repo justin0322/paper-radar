@@ -10,8 +10,8 @@ from datetime import date
 import httpx
 
 from paper_radar.config import ARXIV_MIN_INTERVAL_S, ArxivConfig
-from paper_radar.ingest.parser import parse_list_records
-from paper_radar.models import OaiPage
+from paper_radar.ingest.parser import parse_get_record, parse_list_records
+from paper_radar.models import DeletedRecord, OaiPage, Paper
 
 log = logging.getLogger(__name__)
 
@@ -110,6 +110,18 @@ class OaiClient:
             return None  # HTTP-date 格式就改用退避
 
     # ---- OAI-PMH ----
+    def get_record(self, arxiv_id: str) -> Paper | DeletedRecord:
+        """抓單篇論文（arxiv_id 不含版本號）。不存在時拋 OaiError(code=idDoesNotExist)。"""
+        return parse_get_record(
+            self._get(
+                {
+                    "verb": "GetRecord",
+                    "identifier": f"oai:arXiv.org:{arxiv_id}",
+                    "metadataPrefix": "arXivRaw",
+                }
+            )
+        )
+
     def list_records(self, set_spec: str, from_date: date, until_date: date) -> Iterator[OaiPage]:
         """依 datestamp 區間（含頭尾）逐頁產生 OaiPage。"""
         params: dict[str, str] = {

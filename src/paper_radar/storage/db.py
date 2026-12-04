@@ -13,7 +13,7 @@ from pathlib import Path
 
 from paper_radar.models import DeletedRecord, Paper
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2  # v2：新增 manual_papers（CREATE IF NOT EXISTS，v1 資料庫自動升級）
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS papers (
@@ -66,6 +66,13 @@ CREATE TABLE IF NOT EXISTS harvest_windows (
     n_requests   INTEGER NOT NULL DEFAULT 0,
     completed_at TEXT NOT NULL,
     PRIMARY KEY (set_spec, window_start, window_end)
+);
+
+-- 用 `paper-radar add` 手動加入的論文（例如評估題庫用到、但不在目標分類或回補範圍內）
+CREATE TABLE IF NOT EXISTS manual_papers (
+    arxiv_id TEXT PRIMARY KEY,
+    note     TEXT NOT NULL DEFAULT '',
+    added_at TEXT NOT NULL
 );
 """
 
@@ -255,6 +262,17 @@ class PaperStore:
                 [(pid, t) for pid, tags in tags_by_id.items() for t in sorted(tags)],
             )
 
+    def mark_manual(self, arxiv_id: str, note: str = "") -> None:
+        """記錄手動加入（重複加入時保留最早時間，更新備註）。"""
+        self.conn.execute(
+            "INSERT INTO manual_papers (arxiv_id, note, added_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(arxiv_id) DO UPDATE SET note=excluded.note",
+            (arxiv_id, note, _now()),
+        )
+
+    def manual_ids(self) -> set[str]:
+        return {r[0] for r in self.conn.execute("SELECT arxiv_id FROM manual_papers")}
+
     # ---- checkpoint ----
     def is_window_done(self, set_spec: str, start: date, end: date) -> bool:
         row = self.conn.execute(
@@ -305,4 +323,5 @@ class PaperStore:
                 ).fetchall()
             ),
             "harvest_windows": q("SELECT COUNT(*) FROM harvest_windows").fetchone()[0],
+            "manual": q("SELECT COUNT(*) FROM manual_papers").fetchone()[0],
         }

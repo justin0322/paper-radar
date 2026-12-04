@@ -141,6 +141,38 @@ def _parse_record(record: ET.Element) -> Paper | DeletedRecord:
     )
 
 
+_ARXIV_ID_RE = re.compile(
+    r"(?:arxiv\.org/(?:abs|pdf)/|arxiv:)?"
+    r"(?P<id>\d{4}\.\d{4,5}|[a-z\-]+(?:\.[A-Z]{2})?/\d{7})"
+    r"(?:v\d+)?(?:\.pdf)?/?$",
+    re.IGNORECASE,
+)
+
+
+def normalize_arxiv_id(text: str) -> str:
+    """把使用者輸入轉成不含版本號的 arXiv id。
+
+    接受 "2306.02050"、"2306.02050v3"、"arXiv:2306.02050"、"https://arxiv.org/abs/2306.02050v2"、
+    舊式 "cs/0112017"。格式不對就拋 ValueError。
+    """
+    m = _ARXIV_ID_RE.search(text.strip())
+    if m is None:
+        raise ValueError(f"看不懂的 arXiv id：{text!r}")
+    return m.group("id")
+
+
+def parse_get_record(xml: bytes | str) -> Paper | DeletedRecord:
+    """解析 GetRecord 回應。找不到 id 等錯誤拋 OaiError（code=idDoesNotExist）。"""
+    root = ET.fromstring(xml)
+    error = root.find("oai:error", NS)
+    if error is not None:
+        raise OaiError(error.get("code", "unknown"), normalize_ws(error.text))
+    record = root.find("oai:GetRecord/oai:record", NS)
+    if record is None:
+        raise ValueError("回應中沒有 GetRecord/record")
+    return _parse_record(record)
+
+
 def parse_list_records(xml: bytes | str) -> OaiPage:
     """解析一頁 ListRecords。noRecordsMatch 回傳空頁；其他 OAI error 拋 OaiError。"""
     root = ET.fromstring(xml)

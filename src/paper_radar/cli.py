@@ -16,8 +16,9 @@ from paper_radar.envcheck import run_checks
 from paper_radar.ingest.filters import KeywordTagger
 from paper_radar.ingest.harvest import Harvester, NotBackfilledError
 from paper_radar.ingest.oai_client import HarvestError, OaiClient
-from paper_radar.ingest.parser import OaiError
-from paper_radar.storage.db import HarvestStats, PaperStore
+from paper_radar.ingest.parser import OaiError, normalize_arxiv_id
+from paper_radar.models import DeletedRecord
+from paper_radar.storage.db import HarvestStats, PaperStore, UpsertOutcome
 
 app = typer.Typer(help="paper-radar：arXiv 論文追蹤問答助理", no_args_is_help=True)
 
@@ -39,6 +40,11 @@ def _setup_logging(verbose: bool) -> None:
 def _load() -> tuple[Settings, ProjectConfig]:
     settings = Settings()
     return settings, load_project_config(settings.config_path)
+
+
+def _make_client(project: ProjectConfig) -> OaiClient:
+    """建立 OAI client；測試時以 monkeypatch 換成 MockTransport 版本。"""
+    return OaiClient(project.arxiv)
 
 
 def _summary(stats: HarvestStats) -> str:
@@ -83,7 +89,7 @@ def backfill(
     start = date.fromisoformat(since) if since else project.arxiv.backfill_start
     end = date.fromisoformat(until) if until else None
     with (
-        OaiClient(project.arxiv) as client,
+        _make_client(project) as client,
         PaperStore(settings.resolved_db_path) as store,
     ):
         harvester = Harvester(client, store, project.arxiv, KeywordTagger(project.keywords))
@@ -100,7 +106,7 @@ def fetch_daily(verbose: bool = False) -> None:
     _setup_logging(verbose)
     settings, project = _load()
     with (
-        OaiClient(project.arxiv) as client,
+        _make_client(project) as client,
         PaperStore(settings.resolved_db_path) as store,
     ):
         harvester = Harvester(client, store, project.arxiv, KeywordTagger(project.keywords))
@@ -111,6 +117,48 @@ def fetch_daily(verbose: bool = False) -> None:
         except (HarvestError, OaiError) as exc:
             raise _fail(f"{exc}。失敗的 set 已回滾，可以直接重跑。") from None
         typer.echo(f"增量完成（{client.request_count} 次請求）：{_summary(stats)}")
+
+
+@app.command()
+def add(
+    ids: Annotated[list[str], typer.Argument(help="arXiv id 或網址，可多個")],
+    note: Annotated[str, typer.Option(help="備註，例如「題庫 q002」")] = "",
+) -> None:
+    """手動加入指定論文（不受分類與回補範圍限制），已存在則更新為最新版本。"""
+    settings, project = _load()
+    tagger = KeywordTagger(project.keywords)
+    failed: list[str] = []
+    with (
+        _make_client(project) as client,
+        PaperStore(settings.resolved_db_path) as store,
+    ):
+        for raw in ids:
+            try:
+                pid = normalize_arxiv_id(raw)
+                record = client.get_record(pid)
+            except (ValueError, OaiError, HarvestError) as exc:
+                typer.secho(f"[FAIL] {raw}: {exc}", fg=typer.colors.RED, err=True)
+                failed.append(raw)
+                continue
+            if isinstance(record, DeletedRecord):
+                typer.secho(f"[FAIL] {pid}: arXiv 上已刪除", fg=typer.colors.RED, err=True)
+                failed.append(raw)
+                continue
+            with store.transaction():
+                outcome = store.upsert_paper(record, tagger.tag(record))
+                store.mark_manual(pid, note)
+            label = {
+                UpsertOutcome.INSERTED: "新增",
+                UpsertOutcome.UPDATED: "更新",
+                UpsertOutcome.UNCHANGED: "已存在",
+                UpsertOutcome.STALE: "已存在（資料庫版本較新）",
+            }.get(outcome, outcome.value)
+            typer.echo(
+                f"[{label}] {pid} v{record.latest_version} [{' '.join(record.categories)}] "
+                f"{record.first_submitted:%Y-%m-%d} | {record.title}"
+            )
+    if failed:
+        raise _fail(f"{len(failed)} 篇失敗：{', '.join(failed)}")
 
 
 @app.command()
@@ -144,7 +192,7 @@ def stats(
         typer.echo(json.dumps(s, ensure_ascii=False, indent=2))
         return
     typer.echo(f"論文 {s['papers']} 篇（已刪除 {s['deleted']}，待重新索引 {s['needs_reindex']}）")
-    typer.echo(f"已完成抓取窗 {s['harvest_windows']} 個")
+    typer.echo(f"已完成抓取窗 {s['harvest_windows']} 個，手動加入 {s['manual']} 篇")
     for title, key in [
         ("primary category", "by_primary_category"),
         ("關鍵字標記", "by_tag"),
