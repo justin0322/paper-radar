@@ -1,7 +1,9 @@
 [project]
 name = "paper-radar"
 version = "0.1.0"
-description = "每日追蹤 arXiv 新論文的本機中文問答助理：混合檢索、附 arXiv 出處、無佐證即拒答"
+description = "每日追蹤 arXiv 語音／SER 新論文的本機問答助理（開發中；目前完成資料管線與評估題庫）"
+license = "MIT"
+license-files = ["LICENSE"]
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
