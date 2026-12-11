@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import subprocess
@@ -337,16 +338,30 @@ def eval_retrieval(
         list[SearchMode] | None, typer.Option(help="要比較的模式，可重複；預設全部")
     ] = None,
     out_dir: Annotated[Path, typer.Option(help="結果輸出目錄")] = Path("eval/results"),
+    cutoff: Annotated[
+        str | None,
+        typer.Option(help="語料快照日 YYYY-MM-DD（含），預設用 config；'none' 表示用整個索引"),
+    ] = None,
 ) -> None:
     """檢索評估：Recall@k、MRR、nDCG（bootstrap 95% CI），模式間與中英間 Wilcoxon 檢定。"""
     settings, project = _load()
     qs = load_questions(questions)
     modes = [m.value for m in (mode or list(SearchMode))]
+    if cutoff is None:
+        snapshot = project.evaluation.corpus_cutoff
+    else:
+        snapshot = None if cutoff.lower() == "none" else date.fromisoformat(cutoff)
     with PaperStore(settings.resolved_db_path) as store:
         retriever = _make_retriever(store)
+        excluded = store.ids_added_after(snapshot) if snapshot else set()
+        known = set(store.get_papers({p for q in qs for p in q.relevant_ids}))
+        bad = sorted({p for q in qs for p in q.relevant_ids if p not in known or p in excluded})
+        if bad:
+            raise _fail(f"題庫標註的論文不在評估語料中（未入庫或晚於快照日）：{', '.join(bad)}")
 
         def run(query: str, m: str, depth: int) -> list[str]:
-            return [pid for pid, _ in retriever.search_ids(query, SearchMode(m), depth)]
+            hits = retriever.search_ids(query, SearchMode(m), depth, exclude=excluded)
+            return [pid for pid, _ in hits]
 
         result = run_retrieval_eval(qs, run, modes, seed=project.qa.seed)
         result["meta"] = {
@@ -355,9 +370,20 @@ def eval_retrieval(
             "embedding": project.embedding.model_dump(),
             "collection": project.index.collection,
             "indexed_papers": retriever.index.count(),
+            "corpus_cutoff": snapshot.isoformat() if snapshot else None,
+            "corpus_papers": store.count_added_through(snapshot)
+            if snapshot
+            else retriever.index.count(),
+            "excluded_after_cutoff": len(excluded),
             "prefetch_k": project.retrieval.prefetch_k,
             "questions_file": str(questions),
+            "questions_sha256": hashlib.sha256(questions.read_bytes()).hexdigest(),
         }
+    meta = result["meta"]
+    typer.echo(
+        f"語料：{meta['corpus_papers']} 篇（快照日 {meta['corpus_cutoff'] or '無'}，"
+        f"排除之後入庫 {meta['excluded_after_cutoff']} 篇）"
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     out = out_dir / f"retrieval-{datetime.now():%Y%m%d-%H%M%S}.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")

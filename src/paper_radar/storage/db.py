@@ -272,6 +272,20 @@ class PaperStore:
                 "UPDATE papers SET needs_reindex=0 WHERE arxiv_id=?", [(i,) for i in arxiv_ids]
             )
 
+    def ids_added_after(self, cutoff: date) -> set[str]:
+        """cutoff 當天（UTC）之後才入庫的論文；評估時排除，讓語料固定為快照。"""
+        rows = self.conn.execute(
+            "SELECT arxiv_id FROM papers WHERE substr(created_at, 1, 10) > ?",
+            (cutoff.isoformat(),),
+        )
+        return {r[0] for r in rows}
+
+    def count_added_through(self, cutoff: date) -> int:
+        return self.conn.execute(
+            "SELECT COUNT(*) FROM papers WHERE deleted=0 AND substr(created_at, 1, 10) <= ?",
+            (cutoff.isoformat(),),
+        ).fetchone()[0]
+
     def mark_all_for_reindex(self) -> int:
         with self.transaction():
             return self.conn.execute("UPDATE papers SET needs_reindex=1").rowcount

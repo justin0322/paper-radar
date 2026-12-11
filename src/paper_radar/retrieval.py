@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 
 from paper_radar.index.embedder import Embedder
@@ -28,9 +29,12 @@ class Retriever:
         self.store = store
         self.prefetch_k = prefetch_k
 
-    def search_ids(self, query: str, mode: SearchMode, k: int) -> list[tuple[str, float]]:
+    def search_ids(
+        self, query: str, mode: SearchMode, k: int, exclude: Collection[str] = ()
+    ) -> list[tuple[str, float]]:
         q = self.embedder.embed([query])[0]
-        return [(h.arxiv_id, h.score) for h in self.index.search(q, mode, k, self.prefetch_k)]
+        hits = self.index.search(q, mode, k, self.prefetch_k, exclude=exclude)
+        return [(h.arxiv_id, h.score) for h in hits]
 
     def search(self, query: str, mode: SearchMode, k: int) -> list[SearchResult]:
         hits = self.search_ids(query, mode, k)

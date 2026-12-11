@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
@@ -97,9 +97,23 @@ class PaperIndex:
             )
 
     def search(
-        self, query: Embedding, mode: SearchMode, k: int, prefetch_k: int = 100
+        self,
+        query: Embedding,
+        mode: SearchMode,
+        k: int,
+        prefetch_k: int = 100,
+        exclude: Collection[str] = (),
     ) -> list[Hit]:
-        common: dict[str, Any] = {"limit": k, "with_payload": ["arxiv_id"]}
+        """exclude：要排除的 arXiv id（例如評估時排除語料快照之後才入庫的論文）。
+
+        排除條件同時套在 prefetch 與最終查詢，所以 hybrid 的兩路候選數不會因排除而變少。
+        """
+        flt = (
+            models.Filter(must_not=[models.HasIdCondition(has_id=[point_id(i) for i in exclude])])
+            if exclude
+            else None
+        )
+        common: dict[str, Any] = {"limit": k, "with_payload": ["arxiv_id"], "query_filter": flt}
         if mode is SearchMode.DENSE:
             res = self.client.query_points(
                 self.collection, query=query.dense, using=DENSE, **common
@@ -113,8 +127,8 @@ class PaperIndex:
             res = self.client.query_points(
                 self.collection,
                 prefetch=[
-                    models.Prefetch(query=query.dense, using=DENSE, limit=n),
-                    models.Prefetch(query=_sparse(query), using=SPARSE, limit=n),
+                    models.Prefetch(query=query.dense, using=DENSE, limit=n, filter=flt),
+                    models.Prefetch(query=_sparse(query), using=SPARSE, limit=n, filter=flt),
                 ],
                 query=models.FusionQuery(fusion=models.Fusion.RRF),
                 **common,

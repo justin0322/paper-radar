@@ -58,6 +58,12 @@ class QAConfig(BaseModel):
     timeout_s: float = Field(default=300, gt=0)
 
 
+class EvaluationConfig(BaseModel):
+    # 語料快照：只用這天（含，UTC）以前入庫的論文評估；None 表示用整個索引。
+    # 資料庫每天增長，固定快照才能讓不同時間跑的評估結果互相比較。
+    corpus_cutoff: date | None = None
+
+
 class ProjectConfig(BaseModel):
     """config.yaml 的內容。"""
 
@@ -67,6 +73,7 @@ class ProjectConfig(BaseModel):
     index: IndexConfig = Field(default_factory=IndexConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     qa: QAConfig = Field(default_factory=QAConfig)
+    evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
 
 
 class Settings(BaseSettings):

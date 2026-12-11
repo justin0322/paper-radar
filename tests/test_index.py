@@ -4,6 +4,7 @@ import hashlib
 import math
 import re
 from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from qdrant_client import QdrantClient
@@ -126,6 +127,26 @@ def test_search_modes_find_matching_paper(
     assert results[0].arxiv_id == "2501.00002"
     assert results[0].rank == 1
     assert results[0].title.startswith("Retrieval augmented")
+
+
+@pytest.mark.parametrize("mode", list(SearchMode))
+def test_search_exclude_removes_papers(
+    store: PaperStore, index: PaperIndex, mode: SearchMode
+) -> None:
+    index_pending(store, index, FakeEmbedder())
+    retriever = Retriever(FakeEmbedder(), index, store, prefetch_k=10)
+    hits = retriever.search_ids("dense retrieval speech", mode, 3, exclude={"2501.00002"})
+    ids = [p for p, _ in hits]
+    assert "2501.00002" not in ids
+    assert ids  # 其他論文仍會回傳
+
+
+def test_ids_added_after(store: PaperStore) -> None:
+    today = datetime.now(UTC).date()
+    assert store.ids_added_after(today) == set()
+    assert store.ids_added_after(today - timedelta(days=1)) == {p for p, _, _ in PAPERS}
+    assert store.count_added_through(today) == 3
+    assert store.count_added_through(today - timedelta(days=1)) == 0
 
 
 def test_dimension_mismatch_is_reported(index: PaperIndex) -> None:
