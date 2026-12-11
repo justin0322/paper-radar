@@ -1,4 +1,4 @@
-"""檢索指標（二元相關）與統計：bootstrap 信賴區間、Wilcoxon signed-rank 成對檢定。"""
+"""檢索指標（二元相關）與統計：bootstrap 信賴區間、Wilcoxon signed-rank 與 McNemar 成對檢定。"""
 
 from __future__ import annotations
 
@@ -70,6 +70,23 @@ def holm_adjust(p_values: Sequence[float | None]) -> list[float | None]:
         running = max(running, adj)  # 保持單調
         out[i] = running
     return out
+
+
+def mcnemar_exact(a: Sequence[bool], b: Sequence[bool]) -> PairedTest:
+    """成對二元結果的 exact McNemar 檢定（雙尾）：只看不一致的配對，以 binomial(n, 0.5) 檢定。
+
+    statistic 為「a 成立、b 不成立」的配對數。
+    """
+    from scipy.stats import binomtest
+
+    if len(a) != len(b):
+        raise ValueError("a、b 長度不同")
+    only_a = sum(1 for x, y in zip(a, b, strict=True) if x and not y)
+    only_b = sum(1 for x, y in zip(a, b, strict=True) if y and not x)
+    n = only_a + only_b
+    if n == 0:
+        return PairedTest(n=0, statistic=None, p_value=None)
+    return PairedTest(n=n, statistic=float(only_a), p_value=float(binomtest(only_a, n).pvalue))
 
 
 def wilcoxon_paired(a: Sequence[float], b: Sequence[float]) -> PairedTest:

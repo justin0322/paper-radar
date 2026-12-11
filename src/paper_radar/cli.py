@@ -8,7 +8,7 @@ import logging
 import subprocess
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import httpx
 import typer
@@ -17,7 +17,8 @@ from qdrant_client import QdrantClient
 from paper_radar import __version__
 from paper_radar.config import ProjectConfig, Settings, load_project_config
 from paper_radar.envcheck import run_checks
-from paper_radar.evaluation.questions import load_questions
+from paper_radar.evaluation.qa_eval import QARecord, format_qa_report, run_qa_eval
+from paper_radar.evaluation.questions import Question, load_questions
 from paper_radar.evaluation.retrieval_eval import format_report, run_retrieval_eval
 from paper_radar.index.embedder import Embedder
 from paper_radar.index.indexer import IndexStats, index_pending
@@ -28,7 +29,7 @@ from paper_radar.ingest.harvest import Harvester, NotBackfilledError
 from paper_radar.ingest.oai_client import HarvestError, OaiClient
 from paper_radar.ingest.parser import OaiError, normalize_arxiv_id
 from paper_radar.models import DeletedRecord
-from paper_radar.qa import OllamaClient, answer_question
+from paper_radar.qa import OllamaClient, QAResult, answer_question
 from paper_radar.retrieval import RetrievalSpec, Retriever, all_spec_names
 from paper_radar.storage.db import HarvestStats, PaperStore, UpsertOutcome
 
@@ -377,17 +378,10 @@ def eval_retrieval(
     qs = load_questions(questions)
     specs = [_parse_spec(m) for m in (mode or all_spec_names())]
     modes = [str(s) for s in specs]
-    if cutoff is None:
-        snapshot = project.evaluation.corpus_cutoff
-    else:
-        snapshot = None if cutoff.lower() == "none" else date.fromisoformat(cutoff)
+    snapshot = _resolve_snapshot(cutoff, project)
     with PaperStore(settings.resolved_db_path) as store:
         retriever = _make_retriever(store, rerank=any(s.rerank for s in specs))
-        excluded = store.ids_added_after(snapshot) if snapshot else set()
-        known = set(store.get_papers({p for q in qs for p in q.relevant_ids}))
-        bad = sorted({p for q in qs for p in q.relevant_ids if p not in known or p in excluded})
-        if bad:
-            raise _fail(f"題庫標註的論文不在評估語料中（未入庫或晚於快照日）：{', '.join(bad)}")
+        excluded = _snapshot_exclusions(store, snapshot, qs)
 
         def run(query: str, m: str, depth: int) -> list[str]:
             s = RetrievalSpec.parse(m)
@@ -395,32 +389,112 @@ def eval_retrieval(
             return [pid for pid, _ in hits]
 
         result = run_retrieval_eval(qs, run, modes, seed=project.qa.seed)
-        result["meta"] = {
-            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
-            "git_commit": _git_commit(),
-            "embedding": project.embedding.model_dump(),
-            "collection": project.index.collection,
-            "indexed_papers": retriever.index.count(),
-            "corpus_cutoff": snapshot.isoformat() if snapshot else None,
-            "corpus_papers": store.count_added_through(snapshot)
-            if snapshot
-            else retriever.index.count(),
-            "excluded_after_cutoff": len(excluded),
-            "prefetch_k": project.retrieval.prefetch_k,
-            "rerank": project.rerank.model_dump(),
-            "questions_file": str(questions),
-            "questions_sha256": hashlib.sha256(questions.read_bytes()).hexdigest(),
-        }
-    meta = result["meta"]
+        result["meta"] = _eval_meta(project, store, retriever, snapshot, excluded, questions)
+    _echo_corpus(result["meta"])
+    out = _write_result(out_dir, "retrieval", result)
+    typer.echo(format_report(result))
+    typer.echo(f"\n完整結果：{out}")
+
+
+@app.command("eval-qa")
+def eval_qa(
+    questions: Annotated[Path, typer.Option(help="題庫")] = Path("eval/questions/questions.jsonl"),
+    out_dir: Annotated[Path, typer.Option(help="結果輸出目錄")] = Path("eval/results"),
+    cutoff: Annotated[
+        str | None,
+        typer.Option(help="語料快照日 YYYY-MM-DD（含），預設用 config；'none' 表示用整個索引"),
+    ] = None,
+    k: Annotated[int | None, typer.Option("-k", help="送進 LLM 的論文篇數")] = None,
+) -> None:
+    """問答評估：拒答正確率、引用正確率（含不可回答題），中英提問 McNemar 檢定。"""
+    settings, project = _load()
+    qs = load_questions(questions)
+    spec = _parse_spec(project.qa.retrieval)
+    context_k = k or project.qa.context_k
+    snapshot = _resolve_snapshot(cutoff, project)
+    with PaperStore(settings.resolved_db_path) as store:
+        retriever = _make_retriever(store, rerank=spec.rerank)
+        excluded = _snapshot_exclusions(store, snapshot, qs)
+        llm = OllamaClient(settings.ollama_url, project.qa)
+
+        def answer(question: str) -> QAResult:
+            return answer_question(question, retriever, llm, context_k, spec, exclude=excluded)
+
+        def progress(i: int, n: int, rec: QARecord) -> None:
+            status = "拒答" if rec.refused else f"引用 {len(rec.citations)} 篇"
+            typer.echo(f"[{i}/{n}] {rec.qid}  {status}  {rec.seconds:.1f}s", err=True)
+
+        try:
+            result = run_qa_eval(qs, answer, seed=project.qa.seed, progress=progress)
+        except httpx.HTTPError as exc:
+            raise _fail(
+                f"呼叫 Ollama 失敗（{settings.ollama_url}，模型 {project.qa.model}）：{exc}"
+            ) from None
+        finally:
+            llm.close()
+        result["meta"] = _eval_meta(project, store, retriever, snapshot, excluded, questions)
+        result["meta"].update(
+            {"qa": project.qa.model_dump(), "retrieval": str(spec), "context_k": context_k}
+        )
+    _echo_corpus(result["meta"])
+    out = _write_result(out_dir, "qa", result)
+    typer.echo(format_qa_report(result))
+    typer.echo(f"\n完整結果（含每題回答）：{out}")
+
+
+def _resolve_snapshot(cutoff: str | None, project: ProjectConfig) -> date | None:
+    if cutoff is None:
+        return project.evaluation.corpus_cutoff
+    return None if cutoff.lower() == "none" else date.fromisoformat(cutoff)
+
+
+def _snapshot_exclusions(store: PaperStore, snapshot: date | None, qs: list[Question]) -> set[str]:
+    """快照日之後入庫的論文；題庫標註的論文若不在快照語料中就中止，避免評估數字失真。"""
+    excluded = store.ids_added_after(snapshot) if snapshot else set()
+    known = set(store.get_papers({p for q in qs for p in q.relevant_ids}))
+    bad = sorted({p for q in qs for p in q.relevant_ids if p not in known or p in excluded})
+    if bad:
+        raise _fail(f"題庫標註的論文不在評估語料中（未入庫或晚於快照日）：{', '.join(bad)}")
+    return excluded
+
+
+def _eval_meta(
+    project: ProjectConfig,
+    store: PaperStore,
+    retriever: Retriever,
+    snapshot: date | None,
+    excluded: set[str],
+    questions: Path,
+) -> dict[str, Any]:
+    indexed = retriever.index.count()
+    return {
+        "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "git_commit": _git_commit(),
+        "embedding": project.embedding.model_dump(),
+        "collection": project.index.collection,
+        "indexed_papers": indexed,
+        "corpus_cutoff": snapshot.isoformat() if snapshot else None,
+        "corpus_papers": store.count_added_through(snapshot) if snapshot else indexed,
+        "excluded_after_cutoff": len(excluded),
+        "prefetch_k": project.retrieval.prefetch_k,
+        "rerank": project.rerank.model_dump(),
+        "questions_file": str(questions),
+        "questions_sha256": hashlib.sha256(questions.read_bytes()).hexdigest(),
+    }
+
+
+def _echo_corpus(meta: dict[str, Any]) -> None:
     typer.echo(
         f"語料：{meta['corpus_papers']} 篇（快照日 {meta['corpus_cutoff'] or '無'}，"
         f"排除之後入庫 {meta['excluded_after_cutoff']} 篇）"
     )
+
+
+def _write_result(out_dir: Path, kind: str, result: dict[str, Any]) -> Path:
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = out_dir / f"retrieval-{datetime.now():%Y%m%d-%H%M%S}.json"
+    out = out_dir / f"{kind}-{datetime.now():%Y%m%d-%H%M%S}.json"
     out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    typer.echo(format_report(result))
-    typer.echo(f"\n完整結果：{out}")
+    return out
 
 
 def _git_commit() -> str | None:
