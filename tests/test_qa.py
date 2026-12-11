@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Collection
 
 import httpx
 
@@ -49,9 +50,14 @@ def test_build_messages_includes_ids_titles_and_question() -> None:
 
 class _FakeRetriever:
     def search(
-        self, query: str, mode: SearchMode, k: int, rerank: bool = False
+        self,
+        query: str,
+        mode: SearchMode,
+        k: int,
+        rerank: bool = False,
+        exclude: Collection[str] = (),
     ) -> list[SearchResult]:
-        return CTX[:k]
+        return [c for c in CTX if c.arxiv_id not in exclude][:k]
 
 
 class _FakeLLM:

@@ -92,9 +92,14 @@ class Retriever:
         return ranked[:k]
 
     def search(
-        self, query: str, mode: SearchMode, k: int, rerank: bool = False
+        self,
+        query: str,
+        mode: SearchMode,
+        k: int,
+        rerank: bool = False,
+        exclude: Collection[str] = (),
     ) -> list[SearchResult]:
-        hits = self.search_ids(query, mode, k, rerank=rerank)
+        hits = self.search_ids(query, mode, k, exclude=exclude, rerank=rerank)
         rows = self.store.get_papers(pid for pid, _ in hits)
         return [
             SearchResult(

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -117,7 +117,12 @@ class QAResult:
 
 class SearchesPapers(Protocol):
     def search(
-        self, query: str, mode: SearchMode, k: int, rerank: bool = False
+        self,
+        query: str,
+        mode: SearchMode,
+        k: int,
+        rerank: bool = False,
+        exclude: Collection[str] = (),
     ) -> list[SearchResult]: ...
 
 
@@ -131,10 +136,12 @@ def answer_question(
     llm: ChatModel,
     context_k: int,
     spec: RetrievalSpec | None = None,
+    exclude: Collection[str] = (),
 ) -> QAResult:
+    """exclude：不可當參考論文的 arXiv id（評估時排除語料快照之後才入庫的論文）。"""
     spec = spec or RetrievalSpec(SearchMode.HYBRID, rerank=True)
     start = time.monotonic()
-    contexts = retriever.search(question, spec.mode, context_k, rerank=spec.rerank)
+    contexts = retriever.search(question, spec.mode, context_k, rerank=spec.rerank, exclude=exclude)
     text = llm.chat(build_messages(question, contexts))
     cited = extract_citations(text)
     allowed = {r.arxiv_id for r in contexts}
