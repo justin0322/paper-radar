@@ -22,6 +22,14 @@
 | 2026-12-04 | 一個時間窗一個 transaction；upsert 冪等 | 窗失敗就整窗回滾、不寫 checkpoint，重跑結果一致 |
 | 2026-12-04 | 不在抓取範圍內的論文用 `paper-radar add` 以 GetRecord 單篇加入，記在 `manual_papers` | 評估題目引用的論文可能在其他分類或更早年份 |
 | 2026-12-04 | 每日增量由 **Windows 工作排程器**呼叫 `wsl ... scripts/fetch_daily.sh` | WSL 閒置會關機，WSL 內的 cron 不可靠；`.ps1` 須存成 UTF-8 with BOM，否則 PowerShell 5.1 讀中文會亂碼 |
+| 2026-12-11 | 向量模型用 **bge-m3**，一次產生 dense 與 sparse；同一個 Qdrant collection 存兩種 named vector | 多語模型，中文問題可對英文摘要；同一模型的 sparse 比另外接 BM25 少一套 tokenizer 與索引 |
+| 2026-12-11 | 索引文字為「標題＋摘要」，不含作者 | 摘要是唯一取得的內文；作者名稱目前只存在 SQLite |
+| 2026-12-11 | hybrid 用 Qdrant Query API 的 prefetch（dense、sparse 各 100 筆）＋ **RRF** | RRF 只看名次、不需調分數權重，適合當基準；權重式融合需要獨立的驗證集才調，避免對評估題過擬合 |
+| 2026-12-11 | 增量索引：先寫 Qdrant、再清 `needs_reindex`；point id 由 arXiv id 產生固定 UUID | 中斷後重跑只會覆蓋，不會漏寫或重複 |
+| 2026-12-11 | torch、FlagEmbedding 放在選用相依 `embed`，CI 不安裝 | 單元測試用假 embedder 與 Qdrant 記憶體模式，CI 不需要 GPU 與數 GB 的套件 |
+| 2026-12-11 | LLM 用 **qwen3:8b**（Ollama 預設 Q4_K_M），關閉 thinking，temperature 0、固定 seed | 中文能力好、16GB 顯示卡放得下；關閉 thinking 降低延遲，固定參數讓結果可重現 |
+| 2026-12-11 | 回答語言在 user 訊息尾端明確指定（依問題是否含中日韓字元） | 實測只在 system prompt 要求「用問題的語言回答」時，英文問題仍會用中文回答 |
+| 2026-12-11 | 拒答以固定標記 `【無法回答】` 開頭；程式檢查引用是否都在檢索結果內 | 拒答正確率與引用正確率才能自動評估 |
 | 2026-12-04 | Docker image 釘版本：`qdrant/qdrant:v1.20.3`、`ollama/ollama:0.40.21`；埠只綁 127.0.0.1 | 可重現、不對外開放 |
 
 ## OAI-PMH 實測重點（2026-12-04）
@@ -39,6 +47,10 @@
 - 各分類篇數：cs.CL 76,534、cs.SD 11,301、eess.AS 10,891（有重疊）。SQLite 約 221 MB。
 - 完整性抽查（2024-03，arXiv 官網列表 vs 資料庫）：eess.AS 213 vs 224、cs.SD 171 vs 178、cs.CL 1,644 vs 1,698。差異來自官網以公告日分月、資料庫以 v1 投稿日分月，沒有漏抓跡象。
 - 關鍵字命中：multimodal 9,682、retrieval 4,871、llm_agent 3,669、ser 723、speech_llm 396。
+
+## 第一次向量索引（2026-12-11）
+
+- 88,142 篇，bge-m3 fp16、batch 32、max_length 512：約 128 篇／秒，共約 11.5 分鐘（RTX 5060 Ti）；GPU 記憶體約 1.6 GB。
 
 ## 評估題庫
 

@@ -6,16 +6,19 @@
 
 > **English summary** — paper-radar is a fully local research assistant that tracks new arXiv papers
 > in speech / speech emotion recognition (eess.AS, cs.SD, cs.CL). It harvests metadata daily via
-> OAI-PMH into SQLite, and is being extended with bge-m3 hybrid retrieval (Qdrant) and a local LLM
-> (Ollama) that answers in Chinese or English, cites arXiv IDs for every claim, and refuses when
-> there is no supporting evidence. Retrieval quality is evaluated on a human-reviewed bilingual
-> question set (Recall@k, MRR, nDCG, citation and refusal correctness). No paid APIs.
-> **Status:** data pipeline and evaluation set are done; retrieval and QA are in progress.
+> OAI-PMH into SQLite, indexes title + abstract with bge-m3 dense + sparse vectors in Qdrant
+> (dense / sparse / hybrid RRF retrieval), and answers questions in Chinese or English with a
+> local LLM (Ollama) that cites arXiv IDs for every claim and refuses when there is no supporting
+> evidence. Retrieval quality is evaluated on a human-reviewed bilingual question set
+> (Recall@k, MRR, nDCG with bootstrap CIs and Wilcoxon tests). No paid APIs.
+> **Status:** data pipeline, evaluation set, retrieval and CLI QA are done; reranking, QA
+> evaluation and a web UI are next.
 
-追蹤 arXiv 語音／語音情緒辨識新論文的本機問答助理。目標是：用中文提問、回答的每個說法附 arXiv 編號、
+追蹤 arXiv 語音／語音情緒辨識新論文的本機問答助理：用中文或英文提問，回答的每個說法附 arXiv 編號，
 找不到佐證就拒答。全部在本機執行（Ollama + Qdrant），不需要付費 API。
 
-> 開發中。目前完成：**資料管線**（OAI-PMH 抓取、SQLite 去重與版本更新、回補、每日增量）與**評估題庫**（30 組中英對照題）；檢索與問答進行中。
+> 開發中。目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索**（dense／sparse／hybrid）
+> 與 **CLI 問答**（附出處、拒答、引用檢查）；接下來是 rerank、問答評估與網頁介面。
 
 ## 架構（目前）
 
@@ -28,13 +31,21 @@ parser ──► 類別過濾 (eess.AS / cs.SD / cs.CL) ──► 關鍵字標�
 SQLite：papers / paper_versions / paper_tags / harvest_windows（checkpoint）
    │  arXiv id 去重；新版本或 metadata 改變 → needs_reindex=1
    ▼
-（開發中）bge-m3 dense+sparse → Qdrant 混合檢索 → Ollama 生成（附出處、拒答）
+bge-m3（標題＋摘要）──► Qdrant：dense（1024 維，cosine）＋ sparse（lexical weights）
+   │  增量索引：只處理 needs_reindex=1 的論文；已刪除的論文從索引移除
+   ▼
+檢索：dense ／ sparse ／ hybrid（兩路各取 100 筆，Reciprocal Rank Fusion）
+   ▼
+Ollama（qwen3:8b，temperature 0、固定 seed）只根據前 6 篇摘要回答
+   │  每句附 [arXiv:編號]；證據不足 → 以固定標記拒答
+   ▼
+引用檢查：標出未附出處的回答、引用了檢索結果以外編號的回答
 ```
 
 ## 需求
 
 - Windows 11 + WSL2（Ubuntu 24.04），或原生 Linux
-- NVIDIA GPU（RTX 50 系列需 CUDA ≥ 12.8 的 PyTorch；檢索階段才用到）
+- NVIDIA GPU：向量化與 LLM 用（RTX 5060 Ti 16GB 上，bge-m3 約 1.6 GB、qwen3:8b Q4 約 6 GB）
 - Docker Engine + NVIDIA Container Toolkit、[uv](https://docs.astral.sh/uv/)
 
 WSL 環境可用 `scripts/setup/install_wsl_tools.sh` 安裝，`scripts/setup/check_env.sh` 檢查（含 PyTorch + CUDA）。
@@ -43,13 +54,15 @@ WSL 環境可用 `scripts/setup/install_wsl_tools.sh` 安裝，`scripts/setup/ch
 
 ```bash
 git clone https://github.com/justin0322/paper-radar.git && cd paper-radar
-uv sync                         # 安裝相依套件
+uv sync --extra embed           # 安裝相依套件（含 PyTorch CUDA 12.8 與 bge-m3）
 docker compose up -d            # 啟動 Qdrant 與 Ollama（GPU）
+docker compose exec ollama ollama pull qwen3:8b
 uv run paper-radar check-env    # 檢查 GPU、Qdrant、Ollama、SQLite
 ```
 
+只跑資料管線或單元測試時，`uv sync`（不加 `--extra embed`）即可，不必下載數 GB 的 PyTorch。
 所有設定都有預設值，不需要 `.env`；要改資料目錄或服務位址時，再參考 `.env.example` 建立 `.env`。
-下載大型 wheel（如 PyTorch）時若 `pypi.nvidia.com` 逾時，可加長 uv 的逾時：`UV_HTTP_TIMEOUT=300 uv sync`。
+下載大型 wheel（如 PyTorch）時若 `pypi.nvidia.com` 逾時，可加長 uv 的逾時：`UV_HTTP_TIMEOUT=300 uv sync --extra embed`。
 
 ## 資料管線指令
 
@@ -82,6 +95,23 @@ powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu-24.04\home\<user
 arXiv 約在台灣時間 09:00 公告新論文，OAI-PMH 可能稍晚才更新；增量每次會從上次抓到的日期（含當天）
 重抓，所以當天沒趕上的紀錄隔天會補到。原生 Linux 可直接用 cron 執行 `scripts/fetch_daily.sh`。
 
+## 檢索與問答指令
+
+```bash
+# 向量化並寫入 Qdrant：只處理新增或更新過的論文（8.8 萬篇首次約 11 分鐘，RTX 5060 Ti）
+uv run paper-radar index
+uv run paper-radar index --rebuild           # 換模型或改設定後全部重建
+
+# 檢索（不經 LLM）：--mode dense | sparse | hybrid
+uv run paper-radar search "ASR 錯誤對語音情緒辨識的影響" -k 10
+
+# 問答：附 arXiv 出處，證據不足時拒答
+uv run paper-radar ask "有哪些方法能讓語音情緒辨識不受 ASR 轉錄錯誤影響？"
+
+# 檢索評估：Recall@k、MRR、nDCG@10（bootstrap 95% CI），模式間與中英提問間 Wilcoxon 檢定
+uv run paper-radar eval-retrieval
+```
+
 ### 設計說明
 
 - **為什麼用 OAI-PMH 而不是 arXiv search API**：arXiv 建議大量抓 metadata 用 OAI-PMH；
@@ -104,7 +134,8 @@ uv run ruff check . && uv run ruff format --check .
 
 - [x] 資料管線：OAI-PMH 回補與每日增量、SQLite 去重與版本追蹤、手動加入論文
 - [x] 評估題庫：30 組中英對照題（含拒答題、多篇相關題），人工審核後才納入評估
-- [ ] 檢索與問答：bge-m3 dense+sparse 向量化、Qdrant 混合檢索、Ollama 生成（附出處、拒答）、簡易介面
+- [x] 檢索與問答：bge-m3 dense+sparse 增量向量化、Qdrant dense／sparse／hybrid 檢索、Ollama 問答（附出處、拒答、引用檢查）、檢索評估
+- [ ] 網頁介面
 - [ ] Rerank 與完整評估：Recall@k / MRR / nDCG、引用正確率、拒答正確率；比較 dense / sparse / hybrid / hybrid+rerank 與中英提問；bootstrap CI + Wilcoxon
 - [x] GitHub Actions CI：每次 push 執行 ruff 與離線單元測試（Python 3.11／3.12）
 - [ ] Agent 工具、MCP server、新論文摘要

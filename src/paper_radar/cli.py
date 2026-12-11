@@ -4,20 +4,30 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import date
+import subprocess
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 import typer
+from qdrant_client import QdrantClient
 
 from paper_radar import __version__
 from paper_radar.config import ProjectConfig, Settings, load_project_config
 from paper_radar.envcheck import run_checks
+from paper_radar.evaluation.questions import load_questions
+from paper_radar.evaluation.retrieval_eval import format_report, run_retrieval_eval
+from paper_radar.index.embedder import Embedder
+from paper_radar.index.indexer import IndexStats, index_pending
+from paper_radar.index.store import PaperIndex, SearchMode
 from paper_radar.ingest.filters import KeywordTagger
 from paper_radar.ingest.harvest import Harvester, NotBackfilledError
 from paper_radar.ingest.oai_client import HarvestError, OaiClient
 from paper_radar.ingest.parser import OaiError, normalize_arxiv_id
 from paper_radar.models import DeletedRecord
+from paper_radar.qa import OllamaClient, answer_question
+from paper_radar.retrieval import Retriever
 from paper_radar.storage.db import HarvestStats, PaperStore, UpsertOutcome
 
 app = typer.Typer(help="paper-radar：arXiv 論文追蹤問答助理", no_args_is_help=True)
@@ -201,6 +211,168 @@ def stats(
         typer.echo(f"\n== {title} ==")
         for k, v in s[key].items():  # type: ignore[attr-defined]
             typer.echo(f"  {k:<20} {v}")
+
+
+# ---- 向量索引與檢索 ----
+def _make_embedder(project: ProjectConfig) -> Embedder:
+    """建立 embedder；測試時以 monkeypatch 換成假的。"""
+    from paper_radar.index.embedder import BgeM3Embedder
+
+    return BgeM3Embedder(project.embedding)
+
+
+def _make_qdrant(settings: Settings) -> QdrantClient:
+    return QdrantClient(url=settings.qdrant_url, timeout=60)
+
+
+def _open_index(settings: Settings, project: ProjectConfig, dim: int) -> PaperIndex:
+    try:
+        client = _make_qdrant(settings)
+        index = PaperIndex(client, project.index.collection, dim)
+        index.exists()
+    except Exception as exc:  # 連線錯誤型別依 transport 而異
+        raise _fail(
+            f"連不上 Qdrant（{settings.qdrant_url}）：{exc}。先執行 docker compose up -d"
+        ) from None
+    return index
+
+
+@app.command()
+def index(
+    rebuild: Annotated[bool, typer.Option(help="刪除 collection 並全部重建")] = False,
+    limit: Annotated[int | None, typer.Option(help="最多處理幾篇（測試用）")] = None,
+    verbose: bool = False,
+) -> None:
+    """把待索引的論文（新增或更新過的）向量化並寫入 Qdrant。"""
+    _setup_logging(verbose)
+    settings, project = _load()
+    embedder = _make_embedder(project)
+    idx = _open_index(settings, project, embedder.dim)
+    with PaperStore(settings.resolved_db_path) as store:
+        if rebuild:
+            idx.ensure_collection(recreate=True)
+            store.mark_all_for_reindex()
+        else:
+            idx.ensure_collection()
+        total = store.stats()["needs_reindex"]
+        typer.echo(f"待索引 {total} 篇（模型 {embedder.name}，collection {idx.collection}）")
+
+        def progress(s: IndexStats) -> None:
+            done = s.indexed + s.removed
+            rate = done / s.seconds if s.seconds else 0.0
+            typer.echo(f"  {done}/{total}  {rate:.0f} 篇/秒")
+
+        stats = index_pending(
+            store, idx, embedder, chunk=project.index.upsert_chunk, limit=limit, progress=progress
+        )
+    typer.echo(
+        f"完成：寫入 {stats.indexed}、移除 {stats.removed}，{stats.seconds:.0f} 秒；"
+        f"collection 共 {idx.count()} 篇"
+    )
+
+
+def _make_retriever(store: PaperStore) -> Retriever:
+    settings, project = _load()
+    embedder = _make_embedder(project)
+    idx = _open_index(settings, project, embedder.dim)
+    if not idx.exists():
+        raise _fail("向量索引不存在，請先執行 paper-radar index")
+    return Retriever(embedder, idx, store, prefetch_k=project.retrieval.prefetch_k)
+
+
+@app.command()
+def search(
+    query: Annotated[str, typer.Argument(help="查詢（中英文皆可）")],
+    mode: Annotated[SearchMode, typer.Option(help="檢索模式")] = SearchMode.HYBRID,
+    k: Annotated[int, typer.Option("-k", help="回傳篇數")] = 10,
+) -> None:
+    """檢索相關論文（不經過 LLM）。"""
+    settings, _ = _load()
+    with PaperStore(settings.resolved_db_path) as store:
+        results = _make_retriever(store).search(query, mode, k)
+    for r in results:
+        typer.echo(f"{r.rank:>2}. [{r.arxiv_id}] {r.first_submitted}  {r.score:.4f}  {r.title}")
+
+
+@app.command()
+def ask(
+    question: Annotated[str, typer.Argument(help="問題（中英文皆可）")],
+    k: Annotated[int | None, typer.Option("-k", help="送進 LLM 的論文篇數")] = None,
+) -> None:
+    """問答：混合檢索 → 本機 LLM 根據摘要回答，附 arXiv 出處；證據不足時拒答。"""
+    settings, project = _load()
+    with PaperStore(settings.resolved_db_path) as store:
+        retriever = _make_retriever(store)
+        llm = OllamaClient(settings.ollama_url, project.qa)
+        try:
+            r = answer_question(question, retriever, llm, k or project.qa.context_k)
+        except httpx.HTTPError as exc:
+            raise _fail(
+                f"呼叫 Ollama 失敗（{settings.ollama_url}，模型 {project.qa.model}）：{exc}"
+            ) from None
+        finally:
+            llm.close()
+    typer.echo(r.answer)
+    typer.echo("\n---")
+    if r.refused:
+        typer.echo("狀態：拒答（參考論文不足以回答）")
+    elif r.uncited:
+        typer.secho("警告：回答沒有附任何出處", fg=typer.colors.YELLOW)
+    if r.invalid_citations:
+        typer.secho(
+            f"警告：引用了檢索結果以外的編號：{', '.join(r.invalid_citations)}",
+            fg=typer.colors.YELLOW,
+        )
+    typer.echo(f"參考論文（混合檢索前 {len(r.contexts)} 篇，{r.seconds:.1f} 秒）：")
+    for c in r.contexts:
+        mark = "*" if c.arxiv_id in r.citations else " "
+        typer.echo(f" {mark} [{c.arxiv_id}] {c.first_submitted}  {c.title}")
+    typer.echo("（* 表示回答中有引用）")
+
+
+@app.command("eval-retrieval")
+def eval_retrieval(
+    questions: Annotated[Path, typer.Option(help="題庫")] = Path("eval/questions/questions.jsonl"),
+    mode: Annotated[
+        list[SearchMode] | None, typer.Option(help="要比較的模式，可重複；預設全部")
+    ] = None,
+    out_dir: Annotated[Path, typer.Option(help="結果輸出目錄")] = Path("eval/results"),
+) -> None:
+    """檢索評估：Recall@k、MRR、nDCG（bootstrap 95% CI），模式間與中英間 Wilcoxon 檢定。"""
+    settings, project = _load()
+    qs = load_questions(questions)
+    modes = [m.value for m in (mode or list(SearchMode))]
+    with PaperStore(settings.resolved_db_path) as store:
+        retriever = _make_retriever(store)
+
+        def run(query: str, m: str, depth: int) -> list[str]:
+            return [pid for pid, _ in retriever.search_ids(query, SearchMode(m), depth)]
+
+        result = run_retrieval_eval(qs, run, modes, seed=project.qa.seed)
+        result["meta"] = {
+            "created_at": datetime.now(UTC).isoformat(timespec="seconds"),
+            "git_commit": _git_commit(),
+            "embedding": project.embedding.model_dump(),
+            "collection": project.index.collection,
+            "indexed_papers": retriever.index.count(),
+            "prefetch_k": project.retrieval.prefetch_k,
+            "questions_file": str(questions),
+        }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out = out_dir / f"retrieval-{datetime.now():%Y%m%d-%H%M%S}.json"
+    out.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    typer.echo(format_report(result))
+    typer.echo(f"\n完整結果：{out}")
+
+
+def _git_commit() -> str | None:
+    try:
+        out = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True, timeout=10
+        )
+    except OSError:
+        return None
+    return out.stdout.strip() or None
 
 
 if __name__ == "__main__":
