@@ -1,0 +1,140 @@
+from __future__ import annotations
+
+import hashlib
+import math
+import re
+from collections.abc import Sequence
+
+import pytest
+from qdrant_client import QdrantClient
+
+from conftest import make_paper
+from paper_radar.index.embedder import Embedding, paper_text
+from paper_radar.index.indexer import index_pending
+from paper_radar.index.store import PaperIndex, SearchMode, point_id
+from paper_radar.models import DeletedRecord
+from paper_radar.retrieval import Retriever
+from paper_radar.storage.db import PaperStore
+
+
+def _h(word: str, mod: int) -> int:
+    return int(hashlib.md5(word.encode()).hexdigest(), 16) % mod
+
+
+class FakeEmbedder:
+    """詞袋式假 embedder：dense 是雜湊詞頻向量（正規化），sparse 是詞的雜湊 id。"""
+
+    name = "fake"
+    dim = 32
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def embed(self, texts: Sequence[str]) -> list[Embedding]:
+        self.calls += 1
+        out = []
+        for t in texts:
+            words = re.findall(r"[a-z]+", t.lower())
+            dense = [0.0] * self.dim
+            for w in words:
+                dense[_h(w, self.dim)] += 1.0
+            norm = math.sqrt(sum(x * x for x in dense)) or 1.0
+            out.append(
+                Embedding(
+                    dense=[x / norm for x in dense], sparse={_h(w, 10_000): 1.0 for w in words}
+                )
+            )
+        return out
+
+
+PAPERS = [
+    ("2501.00001", "Speech emotion recognition with wav2vec", "Emotion from speech audio."),
+    ("2501.00002", "Retrieval augmented generation for QA", "Dense retrieval and reranking."),
+    ("2501.00003", "Neural machine translation survey", "Translation between languages."),
+]
+
+
+@pytest.fixture
+def store() -> PaperStore:
+    s = PaperStore(":memory:")
+    with s.transaction():
+        for pid, title, abstract in PAPERS:
+            s.upsert_paper(make_paper(arxiv_id=pid, title=title, abstract=abstract), ["ser"])
+    return s
+
+
+@pytest.fixture
+def index() -> PaperIndex:
+    idx = PaperIndex(QdrantClient(":memory:"), "test", FakeEmbedder.dim)
+    idx.ensure_collection()
+    return idx
+
+
+def test_point_id_is_stable_uuid() -> None:
+    assert point_id("2501.00001") == point_id("2501.00001")
+    assert point_id("2501.00001") != point_id("2501.00002")
+
+
+def test_paper_text() -> None:
+    assert paper_text(" T ", " A \n") == "T\n\nA"
+
+
+def test_index_pending_indexes_all_and_clears_flags(store: PaperStore, index: PaperIndex) -> None:
+    stats = index_pending(store, index, FakeEmbedder(), chunk=2)
+    assert (stats.indexed, stats.removed) == (3, 0)
+    assert index.count() == 3
+    assert store.stats()["needs_reindex"] == 0
+    # 沒有待索引時不做事
+    emb = FakeEmbedder()
+    assert index_pending(store, index, emb).indexed == 0
+    assert emb.calls == 0
+
+
+def test_index_respects_limit(store: PaperStore, index: PaperIndex) -> None:
+    assert index_pending(store, index, FakeEmbedder(), chunk=2, limit=1).indexed == 1
+    assert store.stats()["needs_reindex"] == 2
+
+
+def test_updated_paper_is_reindexed_and_deleted_removed(
+    store: PaperStore, index: PaperIndex
+) -> None:
+    index_pending(store, index, FakeEmbedder())
+    with store.transaction():
+        store.upsert_paper(make_paper(arxiv_id="2501.00003", versions=2, title="New title"))
+        store.mark_deleted(DeletedRecord(arxiv_id="2501.00002", oai_datestamp="2026-12-01"))
+    stats = index_pending(store, index, FakeEmbedder())
+    assert (stats.indexed, stats.removed) == (1, 1)
+    assert index.count() == 2
+
+
+def test_payload_contains_metadata(store: PaperStore, index: PaperIndex) -> None:
+    index_pending(store, index, FakeEmbedder())
+    pts, _ = index.client.scroll("test", limit=10, with_payload=True)
+    payload = {p.payload["arxiv_id"]: p.payload for p in pts}
+    assert payload["2501.00001"]["tags"] == ["ser"]
+    assert payload["2501.00001"]["first_submitted"] == "2025-01-01"
+    assert payload["2501.00001"]["categories"] == ["cs.CL", "eess.AS"]
+
+
+@pytest.mark.parametrize("mode", list(SearchMode))
+def test_search_modes_find_matching_paper(
+    store: PaperStore, index: PaperIndex, mode: SearchMode
+) -> None:
+    index_pending(store, index, FakeEmbedder())
+    retriever = Retriever(FakeEmbedder(), index, store, prefetch_k=10)
+    results = retriever.search("dense retrieval reranking", mode, k=2)
+    assert results[0].arxiv_id == "2501.00002"
+    assert results[0].rank == 1
+    assert results[0].title.startswith("Retrieval augmented")
+
+
+def test_dimension_mismatch_is_reported(index: PaperIndex) -> None:
+    other = PaperIndex(index.client, "test", dim=8)
+    with pytest.raises(RuntimeError, match="維度"):
+        other.ensure_collection()
+
+
+def test_recreate_collection(store: PaperStore, index: PaperIndex) -> None:
+    index_pending(store, index, FakeEmbedder())
+    index.ensure_collection(recreate=True)
+    assert index.count() == 0

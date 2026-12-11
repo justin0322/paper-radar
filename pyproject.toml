@@ -11,7 +11,16 @@ dependencies = [
     "pydantic>=2.9",
     "pydantic-settings>=2.6",
     "pyyaml>=6.0",
+    "qdrant-client>=1.12",
+    "scipy>=1.14",
     "typer>=0.15",
+]
+
+[project.optional-dependencies]
+# 向量化需要 GPU 與大型套件（torch 數 GB），CI 與資料管線不需要：uv sync --extra embed
+embed = [
+    "torch>=2.7",
+    "FlagEmbedding>=1.3",
 ]
 
 [project.scripts]
@@ -29,6 +38,15 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/paper_radar"]
+
+# RTX 50 系列（sm_120）需要 CUDA ≥ 12.8 的 PyTorch wheel
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
 
 [tool.ruff]
 line-length = 100

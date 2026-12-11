@@ -16,6 +16,29 @@ arxiv:
   user_agent: "paper-radar/0.1 (personal research tool)"
   backfill_start: 2024-01-01
 
+# 向量化：bge-m3 同時產生 dense（1024 維）與 sparse（lexical weights）向量
+embedding:
+  model: BAAI/bge-m3
+  batch_size: 32
+  max_length: 512        # 標題＋摘要幾乎都在 512 token 內
+  fp16: true
+
+index:
+  collection: papers_bge_m3
+  upsert_chunk: 256      # 每次從 SQLite 取幾篇向量化並寫入 Qdrant
+
+retrieval:
+  top_k: 10
+  prefetch_k: 100        # hybrid：dense、sparse 各取幾筆，再用 Reciprocal Rank Fusion 合併
+
+qa:
+  model: qwen3:8b        # Ollama 模型（預設 Q4_K_M 量化）
+  context_k: 6           # 送進 LLM 的論文篇數
+  temperature: 0.0
+  seed: 42
+  num_ctx: 8192
+  timeout_s: 300
+
 # 關鍵字標記：只做標記、不在抓取時丟棄論文。
 # 比對 title + abstract，大小寫不敏感，以字詞邊界比對（"rag" 不會命中 "fragment"）。
 # 改完後執行 `paper-radar retag` 重新標記，不需要重抓。

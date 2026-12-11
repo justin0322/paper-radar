@@ -254,6 +254,40 @@ class PaperStore:
     def iter_title_abstracts(self) -> Iterator[tuple[str, str, str]]:
         yield from self.conn.execute("SELECT arxiv_id, title, abstract FROM papers")
 
+    # ---- 向量索引 ----
+    def pending_index_batch(self, limit: int) -> list[sqlite3.Row]:
+        """取一批待索引的論文（含已刪除，呼叫端負責從索引移除），依 arxiv_id 排序。"""
+        return self.conn.execute(
+            """SELECT p.arxiv_id, p.title, p.abstract, p.categories, p.primary_category,
+                      p.first_submitted, p.deleted,
+                      (SELECT group_concat(tag, ' ') FROM paper_tags t
+                        WHERE t.arxiv_id = p.arxiv_id) AS tags
+               FROM papers p WHERE p.needs_reindex = 1 ORDER BY p.arxiv_id LIMIT ?""",
+            (limit,),
+        ).fetchall()
+
+    def mark_indexed(self, arxiv_ids: Iterable[str]) -> None:
+        with self.transaction():
+            self.conn.executemany(
+                "UPDATE papers SET needs_reindex=0 WHERE arxiv_id=?", [(i,) for i in arxiv_ids]
+            )
+
+    def mark_all_for_reindex(self) -> int:
+        with self.transaction():
+            return self.conn.execute("UPDATE papers SET needs_reindex=1").rowcount
+
+    def get_papers(self, arxiv_ids: Iterable[str]) -> dict[str, sqlite3.Row]:
+        ids = list(arxiv_ids)
+        if not ids:
+            return {}
+        marks = ",".join("?" * len(ids))
+        rows = self.conn.execute(
+            f"SELECT arxiv_id, title, abstract, authors_json, categories, first_submitted "
+            f"FROM papers WHERE arxiv_id IN ({marks})",
+            ids,
+        )
+        return {r["arxiv_id"]: r for r in rows}
+
     def replace_all_tags(self, tags_by_id: dict[str, set[str]]) -> None:
         with self.transaction():
             self.conn.execute("DELETE FROM paper_tags")

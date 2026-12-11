@@ -32,11 +32,41 @@ class ArxivConfig(BaseModel):
         return v
 
 
+class EmbeddingConfig(BaseModel):
+    model: str = "BAAI/bge-m3"
+    batch_size: int = Field(default=32, gt=0)
+    max_length: int = Field(default=512, gt=0)  # 標題＋摘要幾乎都在 512 token 內
+    fp16: bool = True
+
+
+class IndexConfig(BaseModel):
+    collection: str = "papers_bge_m3"
+    upsert_chunk: int = Field(default=256, gt=0)  # 每次從 SQLite 取多少篇向量化並寫入
+
+
+class RetrievalConfig(BaseModel):
+    top_k: int = Field(default=10, gt=0)
+    prefetch_k: int = Field(default=100, gt=0)  # hybrid：dense、sparse 各取多少筆再做 RRF
+
+
+class QAConfig(BaseModel):
+    model: str = "qwen3:8b"
+    context_k: int = Field(default=6, gt=0)  # 送進 LLM 的論文篇數
+    temperature: float = 0.0
+    seed: int = 42
+    num_ctx: int = Field(default=8192, gt=0)
+    timeout_s: float = Field(default=300, gt=0)
+
+
 class ProjectConfig(BaseModel):
     """config.yaml 的內容。"""
 
     arxiv: ArxivConfig = Field(default_factory=ArxivConfig)
     keywords: dict[str, list[str]] = Field(default_factory=dict)
+    embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
+    index: IndexConfig = Field(default_factory=IndexConfig)
+    retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    qa: QAConfig = Field(default_factory=QAConfig)
 
 
 class Settings(BaseSettings):
