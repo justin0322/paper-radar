@@ -12,6 +12,7 @@ from typing import Any
 
 from paper_radar.evaluation.metrics import (
     bootstrap_ci,
+    holm_adjust,
     ndcg_at_k,
     recall_at_k,
     reciprocal_rank,
@@ -101,6 +102,10 @@ def run_retrieval_eval(
         tests.append(
             {"compare": f"{mode}: zh vs en", "metric": PRIMARY, "n_nonzero": t.n, "p": t.p_value}
         )
+    # 多重比較：所有檢定視為同一族，用 Holm-Bonferroni 校正
+    adjusted = holm_adjust([t["p"] for t in tests])
+    for t, p_holm in zip(tests, adjusted, strict=True):
+        t["p_holm"] = p_holm
 
     return {
         "n_questions": len(qs),
@@ -128,8 +133,8 @@ def format_report(result: dict[str, Any]) -> str:
             nd = m["ndcg@10"]
             cells.append(f"{nd['mean']:.3f} [{nd['ci95'][0]:.3f}, {nd['ci95'][1]:.3f}]")
             lines.append(f"| {mode} | {lang} | " + " | ".join(cells) + " |")
-    lines += ["", "Wilcoxon signed-rank（雙尾，成對）：", ""]
+    lines += ["", "Wilcoxon signed-rank（雙尾，成對；p_holm 為 Holm-Bonferroni 校正後）：", ""]
     for t in result["tests"]:
-        p = "—（差值全為 0）" if t["p"] is None else f"{t['p']:.4f}"
+        p = "—（差值全為 0）" if t["p"] is None else f"{t['p']:.4f}，p_holm={t['p_holm']:.4f}"
         lines.append(f"- {t['compare']}（{t['metric']}）：n={t['n_nonzero']}，p={p}")
     return "\n".join(lines)

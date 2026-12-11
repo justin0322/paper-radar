@@ -59,6 +59,19 @@ class PairedTest:
     p_value: float | None  # 差值全為 0 時無法檢定
 
 
+def holm_adjust(p_values: Sequence[float | None]) -> list[float | None]:
+    """Holm-Bonferroni 校正（step-down），None（無法檢定）不計入、原樣保留。"""
+    idx = sorted((i for i, p in enumerate(p_values) if p is not None), key=lambda i: p_values[i])
+    m = len(idx)
+    out: list[float | None] = list(p_values)
+    running = 0.0
+    for rank, i in enumerate(idx):
+        adj = min(1.0, (m - rank) * p_values[i])  # type: ignore[operator]
+        running = max(running, adj)  # 保持單調
+        out[i] = running
+    return out
+
+
 def wilcoxon_paired(a: Sequence[float], b: Sequence[float]) -> PairedTest:
     """雙尾 Wilcoxon signed-rank（去除 0 差值）。題數少時 p 值僅供參考。"""
     from scipy.stats import wilcoxon

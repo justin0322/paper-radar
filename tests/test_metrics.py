@@ -6,6 +6,7 @@ import pytest
 
 from paper_radar.evaluation.metrics import (
     bootstrap_ci,
+    holm_adjust,
     ndcg_at_k,
     recall_at_k,
     reciprocal_rank,
@@ -45,6 +46,13 @@ def test_bootstrap_is_reproducible() -> None:
     assert a == b
     assert a.low <= a.mean <= a.high
     assert bootstrap_ci([0.7] * 5).low == 0.7
+
+
+def test_holm_adjust() -> None:
+    # 排序後 0.01×3=0.03、0.02×2=0.04、0.04×1=0.04（單調）；None 保留
+    assert holm_adjust([0.04, 0.01, None, 0.02]) == pytest.approx([0.04, 0.03, None, 0.04])
+    assert holm_adjust([0.9, 0.8]) == [1.0, 1.0]
+    assert holm_adjust([]) == []
 
 
 def test_wilcoxon() -> None:
