@@ -24,7 +24,9 @@
 | 2026-12-04 | 每日增量由 **Windows 工作排程器**呼叫 `wsl ... scripts/fetch_daily.sh` | WSL 閒置會關機，WSL 內的 cron 不可靠；`.ps1` 須存成 UTF-8 with BOM，否則 PowerShell 5.1 讀中文會亂碼 |
 | 2026-12-11 | 向量模型用 **bge-m3**，一次產生 dense 與 sparse；同一個 Qdrant collection 存兩種 named vector | 多語模型，中文問題可對英文摘要；同一模型的 sparse 比另外接 BM25 少一套 tokenizer 與索引 |
 | 2026-12-11 | 索引文字為「標題＋摘要」，不含作者 | 摘要是唯一取得的內文；作者名稱目前只存在 SQLite |
-| 2026-12-11 | hybrid 用 Qdrant Query API 的 prefetch（dense、sparse 各 100 筆）＋ **RRF** | RRF 只看名次、不需調分數權重，適合當基準；權重式融合需要獨立的驗證集才調，避免對評估題過擬合 |
+| 2026-12-11 | hybrid：dense、sparse 各取 100 筆，**在程式端做 RRF（k = 60）**，同分依「第一路名次 → arXiv id」排序 | RRF 只看名次、不需調分數權重，適合當基準。原先用 Qdrant 內建 RRF，實測同分時兩次執行順序可能不同，評估數字不可重現；k 取文獻常用值，沒有依題庫調整 |
+| 2026-12-11 | 第二階段 **rerank**：bge-reranker-v2-m3（cross-encoder）對第一階段前 50 篇重排；問答預設 `hybrid+rerank` | 多語 cross-encoder 直接比對問題與摘要，可修正 sparse 對中文提問的雜訊；50 篇在 16GB 顯示卡上每題約 1 秒內 |
+| 2026-12-11 | 評估的 36 個 Wilcoxon 檢定以 **Holm-Bonferroni** 校正 | 6 種檢索方式兩兩比較加中英比較，不校正時容易出現偽陽性 |
 | 2026-12-11 | 增量索引：先寫 Qdrant、再清 `needs_reindex`；point id 由 arXiv id 產生固定 UUID | 中斷後重跑只會覆蓋，不會漏寫或重複 |
 | 2026-12-11 | torch、FlagEmbedding 放在選用相依 `embed`，CI 不安裝 | 單元測試用假 embedder 與 Qdrant 記憶體模式，CI 不需要 GPU 與數 GB 的套件 |
 | 2026-12-11 | LLM 用 **qwen3:8b**（Ollama 預設 Q4_K_M），關閉 thinking，temperature 0、固定 seed | 中文能力好、16GB 顯示卡放得下；關閉 thinking 降低延遲，固定參數讓結果可重現 |
@@ -53,11 +55,12 @@
 
 - 88,142 篇，bge-m3 fp16、batch 32、max_length 512：約 128 篇／秒，共約 11.5 分鐘（RTX 5060 Ti）；GPU 記憶體約 1.6 GB。
 
-## 檢索基準評估（2026-12-11）
+## 檢索評估（2026-12-11）
 
-完整數字與觀察見 [`eval/reports/retrieval-baseline-2026-12-11.md`](../eval/reports/retrieval-baseline-2026-12-11.md)。
-重點：dense nDCG@10 0.820、hybrid 0.797（差異不顯著）；sparse 對中文提問只有 0.275、英文 0.931，
-所以 RRF hybrid 在中文題被 sparse 拉低。
+完整數字與觀察見 [`eval/reports/retrieval-rerank-2026-12-11.md`](../eval/reports/retrieval-rerank-2026-12-11.md)
+（較早的[基準報告](../eval/reports/retrieval-baseline-2026-12-11.md)使用 Qdrant 內建 RRF，已被取代）。
+重點：nDCG@10 dense 0.820、hybrid 0.737、hybrid+rerank 0.938；sparse 對中文提問只有 0.275，
+rerank 修正了這個問題，加上 rerank 後中英差距不再顯著。
 
 ## 評估題庫
 

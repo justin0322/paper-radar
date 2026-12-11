@@ -1,5 +1,9 @@
 # 檢索基準評估（2026-12-11）
 
+> **已由 [加入 rerank 的評估](retrieval-rerank-2026-12-11.md) 取代。** 本報告的 hybrid 使用 Qdrant 內建 RRF，
+> 後來發現同分時兩次執行的排序可能不同（nDCG@10 0.797 vs 0.798），已改為程式端 RRF（k = 60）並固定同分規則。
+> dense、sparse 的數字不受影響。
+
 `uv run paper-radar eval-retrieval` 的實際輸出整理，未經調參。
 
 ## 設定

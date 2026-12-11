@@ -7,18 +7,20 @@
 > **English summary** — paper-radar is a fully local research assistant that tracks new arXiv papers
 > in speech / speech emotion recognition (eess.AS, cs.SD, cs.CL). It harvests metadata daily via
 > OAI-PMH into SQLite, indexes title + abstract with bge-m3 dense + sparse vectors in Qdrant
-> (dense / sparse / hybrid RRF retrieval), and answers questions in Chinese or English with a
-> local LLM (Ollama) that cites arXiv IDs for every claim and refuses when there is no supporting
-> evidence. Retrieval quality is evaluated on a human-reviewed bilingual question set
-> (Recall@k, MRR, nDCG with bootstrap CIs and Wilcoxon tests). No paid APIs.
-> **Status:** data pipeline, evaluation set, retrieval and CLI QA are done; reranking, QA
+> (dense / sparse / hybrid RRF retrieval) with a bge-reranker-v2-m3 cross-encoder on top, and
+> answers questions in Chinese or English with a local LLM (Ollama) that cites arXiv IDs for every
+> claim and refuses when there is no supporting evidence. Retrieval quality is evaluated on a
+> human-reviewed bilingual question set (Recall@k, MRR, nDCG with bootstrap CIs and
+> Holm-corrected Wilcoxon tests): hybrid + rerank reaches nDCG@10 0.938 vs 0.820 for dense alone.
+> No paid APIs.
+> **Status:** data pipeline, evaluation set, retrieval + rerank and CLI QA are done; QA
 > evaluation and a web UI are next.
 
 追蹤 arXiv 語音／語音情緒辨識新論文的本機問答助理：用中文或英文提問，回答的每個說法附 arXiv 編號，
 找不到佐證就拒答。全部在本機執行（Ollama + Qdrant），不需要付費 API。
 
-> 開發中。目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索**（dense／sparse／hybrid）
-> 與 **CLI 問答**（附出處、拒答、引用檢查）；接下來是 rerank、問答評估與網頁介面。
+> 開發中。目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索＋rerank**
+> 與 **CLI 問答**（附出處、拒答、引用檢查）；接下來是問答評估與網頁介面。
 
 ## 架構（目前）
 
@@ -34,7 +36,9 @@ SQLite：papers / paper_versions / paper_tags / harvest_windows（checkpoint）
 bge-m3（標題＋摘要）──► Qdrant：dense（1024 維，cosine）＋ sparse（lexical weights）
    │  增量索引：只處理 needs_reindex=1 的論文；已刪除的論文從索引移除
    ▼
-檢索：dense ／ sparse ／ hybrid（兩路各取 100 筆，Reciprocal Rank Fusion）
+檢索：dense ／ sparse ／ hybrid（兩路各取 100 筆，Reciprocal Rank Fusion，k = 60）
+   ▼
+rerank：bge-reranker-v2-m3（cross-encoder）對前 50 篇重新排序
    ▼
 Ollama（qwen3:8b，temperature 0、固定 seed）只根據前 6 篇摘要回答
    │  每句附 [arXiv:編號]；證據不足 → 以固定標記拒答
@@ -102,28 +106,35 @@ arXiv 約在台灣時間 09:00 公告新論文，OAI-PMH 可能稍晚才更新�
 uv run paper-radar index
 uv run paper-radar index --rebuild           # 換模型或改設定後全部重建
 
-# 檢索（不經 LLM）：--mode dense | sparse | hybrid
+# 檢索（不經 LLM）：--mode dense | sparse | hybrid，可加 +rerank（預設 hybrid+rerank）
 uv run paper-radar search "ASR 錯誤對語音情緒辨識的影響" -k 10
+uv run paper-radar search "ASR 錯誤對語音情緒辨識的影響" --mode dense
 
 # 問答：附 arXiv 出處，證據不足時拒答
 uv run paper-radar ask "有哪些方法能讓語音情緒辨識不受 ASR 轉錄錯誤影響？"
 
-# 檢索評估：Recall@k、MRR、nDCG@10（bootstrap 95% CI），模式間與中英提問間 Wilcoxon 檢定
+# 檢索評估：6 種檢索方式 × Recall@k、MRR、nDCG@10（bootstrap 95% CI），
+# 模式間與中英提問間 Wilcoxon 檢定（Holm 校正）；語料固定為 config 的快照日
 uv run paper-radar eval-retrieval
 ```
 
 ## 目前評估結果
 
-檢索基準（88,142 篇語料快照、52 題中英對照可回答題，未調參）：
+檢索（88,142 篇語料快照、52 題中英對照可回答題，參數皆未依題庫調整）：
 
-| mode | nDCG@10 全部 [95% CI] | 中文提問 | 英文提問 | Recall@10 |
+| 檢索方式 | nDCG@10 全部 [95% CI] | 中文提問 | 英文提問 | Recall@1 |
 |---|---|---|---|---|
-| dense | 0.820 [0.738, 0.894] | 0.777 | 0.862 | 0.885 |
-| sparse | 0.603 [0.481, 0.722] | 0.275 | 0.931 | 0.659 |
-| hybrid (RRF) | 0.797 [0.718, 0.870] | 0.673 | 0.921 | 0.899 |
+| dense | 0.820 [0.738, 0.894] | 0.777 | 0.862 | 0.707 |
+| sparse | 0.603 [0.481, 0.722] | 0.275 | 0.931 | 0.524 |
+| hybrid（RRF） | 0.737 [0.637, 0.830] | 0.582 | 0.892 | 0.611 |
+| dense + rerank | 0.909 [0.843, 0.966] | 0.902 | 0.916 | 0.865 |
+| **hybrid + rerank** | **0.938 [0.884, 0.980]** | 0.902 | 0.973 | 0.885 |
 
-sparse 對中文提問幾乎失效（字詞對不上英文摘要），使 hybrid 在中文題反而不如 dense；
-完整數字、檢定與分析見 [eval/reports/retrieval-baseline-2026-12-11.md](eval/reports/retrieval-baseline-2026-12-11.md)。
+- sparse 對中文提問幾乎失效（字詞對不上英文摘要），使 hybrid 在中文題反而不如 dense。
+- cross-encoder rerank 修正了這個問題：hybrid + rerank 顯著優於 dense 與 hybrid（Holm 校正後 p < 0.02），
+  中英差距也不再顯著。
+
+完整數字、檢定與分析見 [eval/reports/retrieval-rerank-2026-12-11.md](eval/reports/retrieval-rerank-2026-12-11.md)。
 
 ### 設計說明
 
@@ -148,8 +159,9 @@ uv run ruff check . && uv run ruff format --check .
 - [x] 資料管線：OAI-PMH 回補與每日增量、SQLite 去重與版本追蹤、手動加入論文
 - [x] 評估題庫：30 組中英對照題（含拒答題、多篇相關題），人工審核後才納入評估
 - [x] 檢索與問答：bge-m3 dense+sparse 增量向量化、Qdrant dense／sparse／hybrid 檢索、Ollama 問答（附出處、拒答、引用檢查）、檢索評估
+- [x] Rerank：bge-reranker-v2-m3，6 種檢索方式比較（含中英提問、Holm 校正）
 - [ ] 網頁介面
-- [ ] Rerank 與完整評估：Recall@k / MRR / nDCG、引用正確率、拒答正確率；比較 dense / sparse / hybrid / hybrid+rerank 與中英提問；bootstrap CI + Wilcoxon
+- [ ] 問答評估：引用正確率、拒答正確率、回答涵蓋重點
 - [x] GitHub Actions CI：每次 push 執行 ruff 與離線單元測試（Python 3.11／3.12）
 - [ ] Agent 工具、MCP server、新論文摘要
 
