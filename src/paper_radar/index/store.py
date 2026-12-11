@@ -113,24 +113,42 @@ class PaperIndex:
             if exclude
             else None
         )
-        common: dict[str, Any] = {"limit": k, "with_payload": ["arxiv_id"], "query_filter": flt}
         if mode is SearchMode.DENSE:
-            res = self.client.query_points(
-                self.collection, query=query.dense, using=DENSE, **common
-            )
-        elif mode is SearchMode.SPARSE:
-            res = self.client.query_points(
-                self.collection, query=_sparse(query), using=SPARSE, **common
-            )
-        else:
-            n = max(prefetch_k, k)
-            res = self.client.query_points(
-                self.collection,
-                prefetch=[
-                    models.Prefetch(query=query.dense, using=DENSE, limit=n, filter=flt),
-                    models.Prefetch(query=_sparse(query), using=SPARSE, limit=n, filter=flt),
-                ],
-                query=models.FusionQuery(fusion=models.Fusion.RRF),
-                **common,
-            )
+            return self._query(query.dense, DENSE, k, flt)
+        if mode is SearchMode.SPARSE:
+            return self._query(_sparse(query), SPARSE, k, flt)
+        n = max(prefetch_k, k)
+        return rrf_fuse(
+            [self._query(query.dense, DENSE, n, flt), self._query(_sparse(query), SPARSE, n, flt)],
+            k,
+        )
+
+    def _query(self, vector: Any, using: str, limit: int, flt: models.Filter | None) -> list[Hit]:
+        res = self.client.query_points(
+            self.collection,
+            query=vector,
+            using=using,
+            limit=limit,
+            query_filter=flt,
+            with_payload=["arxiv_id"],
+        )
         return [Hit(arxiv_id=p.payload["arxiv_id"], score=p.score) for p in res.points]  # type: ignore[index]
+
+
+RRF_K = 60  # Cormack et al. (2009) 的常用值
+
+
+def rrf_fuse(rankings: Sequence[Sequence[Hit]], k: int, rrf_k: int = RRF_K) -> list[Hit]:
+    """Reciprocal Rank Fusion：score = Σ 1 / (rrf_k + rank)。
+
+    在程式端融合而不用 Qdrant 內建的 FusionQuery：同分時依「第一個清單的名次 → arXiv id」決定順序，
+    結果完全可重現（實測 Qdrant 內建 RRF 遇到同分時，兩次執行的順序可能不同）。
+    """
+    scores: dict[str, float] = {}
+    first_rank: dict[str, tuple[int, int]] = {}
+    for li, ranking in enumerate(rankings):
+        for rank, hit in enumerate(ranking, start=1):
+            scores[hit.arxiv_id] = scores.get(hit.arxiv_id, 0.0) + 1.0 / (rrf_k + rank)
+            first_rank.setdefault(hit.arxiv_id, (li, rank))
+    order = sorted(scores, key=lambda pid: (-scores[pid], first_rank[pid], pid))
+    return [Hit(arxiv_id=pid, score=scores[pid]) for pid in order[:k]]
