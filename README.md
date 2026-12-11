@@ -112,6 +112,19 @@ uv run paper-radar ask "有哪些方法能讓語音情緒辨識不受 ASR 轉錄
 uv run paper-radar eval-retrieval
 ```
 
+## 目前評估結果
+
+檢索基準（88,142 篇語料快照、52 題中英對照可回答題，未調參）：
+
+| mode | nDCG@10 全部 [95% CI] | 中文提問 | 英文提問 | Recall@10 |
+|---|---|---|---|---|
+| dense | 0.820 [0.738, 0.894] | 0.777 | 0.862 | 0.885 |
+| sparse | 0.603 [0.481, 0.722] | 0.275 | 0.931 | 0.659 |
+| hybrid (RRF) | 0.797 [0.718, 0.870] | 0.673 | 0.921 | 0.899 |
+
+sparse 對中文提問幾乎失效（字詞對不上英文摘要），使 hybrid 在中文題反而不如 dense；
+完整數字、檢定與分析見 [eval/reports/retrieval-baseline-2026-12-11.md](eval/reports/retrieval-baseline-2026-12-11.md)。
+
 ### 設計說明
 
 - **為什麼用 OAI-PMH 而不是 arXiv search API**：arXiv 建議大量抓 metadata 用 OAI-PMH；

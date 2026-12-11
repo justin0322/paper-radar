@@ -29,6 +29,7 @@
 | 2026-12-11 | torch、FlagEmbedding 放在選用相依 `embed`，CI 不安裝 | 單元測試用假 embedder 與 Qdrant 記憶體模式，CI 不需要 GPU 與數 GB 的套件 |
 | 2026-12-11 | LLM 用 **qwen3:8b**（Ollama 預設 Q4_K_M），關閉 thinking，temperature 0、固定 seed | 中文能力好、16GB 顯示卡放得下；關閉 thinking 降低延遲，固定參數讓結果可重現 |
 | 2026-12-11 | 回答語言在 user 訊息尾端明確指定（依問題是否含中日韓字元） | 實測只在 system prompt 要求「用問題的語言回答」時，英文問題仍會用中文回答 |
+| 2026-12-11 | 評估語料固定為**快照**（`evaluation.corpus_cutoff`，只用該日以前入庫的論文），以 Qdrant `must_not has_id` 排除之後入庫者；結果 JSON 記錄快照日、語料篇數、題庫 SHA-256、git commit | 資料庫每天增長，不固定語料時不同天的評估數字無法比較；新論文也可能是題目的新相關文件 |
 | 2026-12-11 | 拒答以固定標記 `【無法回答】` 開頭；程式檢查引用是否都在檢索結果內 | 拒答正確率與引用正確率才能自動評估 |
 | 2026-12-04 | Docker image 釘版本：`qdrant/qdrant:v1.20.3`、`ollama/ollama:0.40.21`；埠只綁 127.0.0.1 | 可重現、不對外開放 |
 
@@ -51,6 +52,12 @@
 ## 第一次向量索引（2026-12-11）
 
 - 88,142 篇，bge-m3 fp16、batch 32、max_length 512：約 128 篇／秒，共約 11.5 分鐘（RTX 5060 Ti）；GPU 記憶體約 1.6 GB。
+
+## 檢索基準評估（2026-12-11）
+
+完整數字與觀察見 [`eval/reports/retrieval-baseline-2026-12-11.md`](../eval/reports/retrieval-baseline-2026-12-11.md)。
+重點：dense nDCG@10 0.820、hybrid 0.797（差異不顯著）；sparse 對中文提問只有 0.275、英文 0.931，
+所以 RRF hybrid 在中文題被 sparse 拉低。
 
 ## 評估題庫
 
