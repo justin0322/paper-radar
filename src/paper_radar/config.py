@@ -49,8 +49,17 @@ class RetrievalConfig(BaseModel):
     prefetch_k: int = Field(default=100, gt=0)  # hybrid：dense、sparse 各取多少筆再做 RRF
 
 
+class RerankConfig(BaseModel):
+    model: str = "BAAI/bge-reranker-v2-m3"
+    candidates: int = Field(default=50, gt=0)  # 第一階段檢索取幾篇送進 reranker
+    batch_size: int = Field(default=16, gt=0)
+    max_length: int = Field(default=512, gt=0)
+    fp16: bool = True
+
+
 class QAConfig(BaseModel):
     model: str = "qwen3:8b"
+    retrieval: str = "hybrid+rerank"  # 問答用的檢索方式：dense | sparse | hybrid，可加 +rerank
     context_k: int = Field(default=6, gt=0)  # 送進 LLM 的論文篇數
     temperature: float = 0.0
     seed: int = 42
@@ -72,6 +81,7 @@ class ProjectConfig(BaseModel):
     embedding: EmbeddingConfig = Field(default_factory=EmbeddingConfig)
     index: IndexConfig = Field(default_factory=IndexConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
+    rerank: RerankConfig = Field(default_factory=RerankConfig)
     qa: QAConfig = Field(default_factory=QAConfig)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
 

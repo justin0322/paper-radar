@@ -31,8 +31,17 @@ retrieval:
   top_k: 10
   prefetch_k: 100        # hybrid：dense、sparse 各取幾筆，再用 Reciprocal Rank Fusion 合併
 
+# 第二階段：cross-encoder 對第一階段的候選重新排序（檢索方式加上 +rerank 時使用）
+rerank:
+  model: BAAI/bge-reranker-v2-m3
+  candidates: 50         # 第一階段取幾篇送進 reranker
+  batch_size: 16
+  max_length: 512
+  fp16: true
+
 qa:
   model: qwen3:8b        # Ollama 模型（預設 Q4_K_M 量化）
+  retrieval: hybrid+rerank  # dense | sparse | hybrid，可加 +rerank
   context_k: 6           # 送進 LLM 的論文篇數
   temperature: 0.0
   seed: 42

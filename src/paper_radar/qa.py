@@ -16,7 +16,7 @@ import httpx
 
 from paper_radar.config import QAConfig
 from paper_radar.index.store import SearchMode
-from paper_radar.retrieval import SearchResult
+from paper_radar.retrieval import RetrievalSpec, SearchResult
 
 REFUSAL_MARK = "【無法回答】"
 
@@ -116,7 +116,9 @@ class QAResult:
 
 
 class SearchesPapers(Protocol):
-    def search(self, query: str, mode: SearchMode, k: int) -> list[SearchResult]: ...
+    def search(
+        self, query: str, mode: SearchMode, k: int, rerank: bool = False
+    ) -> list[SearchResult]: ...
 
 
 class ChatModel(Protocol):
@@ -124,10 +126,15 @@ class ChatModel(Protocol):
 
 
 def answer_question(
-    question: str, retriever: SearchesPapers, llm: ChatModel, context_k: int
+    question: str,
+    retriever: SearchesPapers,
+    llm: ChatModel,
+    context_k: int,
+    spec: RetrievalSpec | None = None,
 ) -> QAResult:
+    spec = spec or RetrievalSpec(SearchMode.HYBRID, rerank=True)
     start = time.monotonic()
-    contexts = retriever.search(question, SearchMode.HYBRID, context_k)
+    contexts = retriever.search(question, spec.mode, context_k, rerank=spec.rerank)
     text = llm.chat(build_messages(question, contexts))
     cited = extract_citations(text)
     allowed = {r.arxiv_id for r in contexts}

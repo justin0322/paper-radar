@@ -48,7 +48,9 @@ def test_build_messages_includes_ids_titles_and_question() -> None:
 
 
 class _FakeRetriever:
-    def search(self, query: str, mode: SearchMode, k: int) -> list[SearchResult]:
+    def search(
+        self, query: str, mode: SearchMode, k: int, rerank: bool = False
+    ) -> list[SearchResult]:
         return CTX[:k]
 
 

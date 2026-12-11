@@ -21,14 +21,15 @@ from paper_radar.evaluation.questions import load_questions
 from paper_radar.evaluation.retrieval_eval import format_report, run_retrieval_eval
 from paper_radar.index.embedder import Embedder
 from paper_radar.index.indexer import IndexStats, index_pending
-from paper_radar.index.store import PaperIndex, SearchMode
+from paper_radar.index.reranker import Reranker
+from paper_radar.index.store import PaperIndex
 from paper_radar.ingest.filters import KeywordTagger
 from paper_radar.ingest.harvest import Harvester, NotBackfilledError
 from paper_radar.ingest.oai_client import HarvestError, OaiClient
 from paper_radar.ingest.parser import OaiError, normalize_arxiv_id
 from paper_radar.models import DeletedRecord
 from paper_radar.qa import OllamaClient, answer_question
-from paper_radar.retrieval import Retriever
+from paper_radar.retrieval import RetrievalSpec, Retriever, all_spec_names
 from paper_radar.storage.db import HarvestStats, PaperStore, UpsertOutcome
 
 app = typer.Typer(help="paper-radar：arXiv 論文追蹤問答助理", no_args_is_help=True)
@@ -272,25 +273,51 @@ def index(
     )
 
 
-def _make_retriever(store: PaperStore) -> Retriever:
+def _make_reranker(project: ProjectConfig) -> Reranker:
+    """建立 reranker；測試時以 monkeypatch 換成假的。"""
+    from paper_radar.index.reranker import BgeReranker
+
+    return BgeReranker(project.rerank)
+
+
+def _make_retriever(store: PaperStore, rerank: bool = False) -> Retriever:
     settings, project = _load()
     embedder = _make_embedder(project)
     idx = _open_index(settings, project, embedder.dim)
     if not idx.exists():
         raise _fail("向量索引不存在，請先執行 paper-radar index")
-    return Retriever(embedder, idx, store, prefetch_k=project.retrieval.prefetch_k)
+    return Retriever(
+        embedder,
+        idx,
+        store,
+        prefetch_k=project.retrieval.prefetch_k,
+        reranker=_make_reranker(project) if rerank else None,
+        rerank_candidates=project.rerank.candidates,
+    )
+
+
+def _parse_spec(text: str) -> RetrievalSpec:
+    try:
+        return RetrievalSpec.parse(text)
+    except ValueError as exc:
+        raise _fail(str(exc)) from None
 
 
 @app.command()
 def search(
     query: Annotated[str, typer.Argument(help="查詢（中英文皆可）")],
-    mode: Annotated[SearchMode, typer.Option(help="檢索模式")] = SearchMode.HYBRID,
+    mode: Annotated[
+        str, typer.Option(help="dense | sparse | hybrid，可加 +rerank（例如 hybrid+rerank）")
+    ] = "hybrid+rerank",
     k: Annotated[int, typer.Option("-k", help="回傳篇數")] = 10,
 ) -> None:
     """檢索相關論文（不經過 LLM）。"""
     settings, _ = _load()
+    spec = _parse_spec(mode)
     with PaperStore(settings.resolved_db_path) as store:
-        results = _make_retriever(store).search(query, mode, k)
+        results = _make_retriever(store, rerank=spec.rerank).search(
+            query, spec.mode, k, rerank=spec.rerank
+        )
     for r in results:
         typer.echo(f"{r.rank:>2}. [{r.arxiv_id}] {r.first_submitted}  {r.score:.4f}  {r.title}")
 
@@ -300,13 +327,14 @@ def ask(
     question: Annotated[str, typer.Argument(help="問題（中英文皆可）")],
     k: Annotated[int | None, typer.Option("-k", help="送進 LLM 的論文篇數")] = None,
 ) -> None:
-    """問答：混合檢索 → 本機 LLM 根據摘要回答，附 arXiv 出處；證據不足時拒答。"""
+    """問答：檢索（預設 hybrid+rerank）→ 本機 LLM 根據摘要回答，附 arXiv 出處；證據不足時拒答。"""
     settings, project = _load()
+    spec = _parse_spec(project.qa.retrieval)
     with PaperStore(settings.resolved_db_path) as store:
-        retriever = _make_retriever(store)
+        retriever = _make_retriever(store, rerank=spec.rerank)
         llm = OllamaClient(settings.ollama_url, project.qa)
         try:
-            r = answer_question(question, retriever, llm, k or project.qa.context_k)
+            r = answer_question(question, retriever, llm, k or project.qa.context_k, spec)
         except httpx.HTTPError as exc:
             raise _fail(
                 f"呼叫 Ollama 失敗（{settings.ollama_url}，模型 {project.qa.model}）：{exc}"
@@ -324,7 +352,7 @@ def ask(
             f"警告：引用了檢索結果以外的編號：{', '.join(r.invalid_citations)}",
             fg=typer.colors.YELLOW,
         )
-    typer.echo(f"參考論文（混合檢索前 {len(r.contexts)} 篇，{r.seconds:.1f} 秒）：")
+    typer.echo(f"參考論文（{spec} 前 {len(r.contexts)} 篇，{r.seconds:.1f} 秒）：")
     for c in r.contexts:
         mark = "*" if c.arxiv_id in r.citations else " "
         typer.echo(f" {mark} [{c.arxiv_id}] {c.first_submitted}  {c.title}")
@@ -335,7 +363,8 @@ def ask(
 def eval_retrieval(
     questions: Annotated[Path, typer.Option(help="題庫")] = Path("eval/questions/questions.jsonl"),
     mode: Annotated[
-        list[SearchMode] | None, typer.Option(help="要比較的模式，可重複；預設全部")
+        list[str] | None,
+        typer.Option(help="要比較的檢索方式，可重複（例如 dense、hybrid+rerank）；預設全部"),
     ] = None,
     out_dir: Annotated[Path, typer.Option(help="結果輸出目錄")] = Path("eval/results"),
     cutoff: Annotated[
@@ -346,13 +375,14 @@ def eval_retrieval(
     """檢索評估：Recall@k、MRR、nDCG（bootstrap 95% CI），模式間與中英間 Wilcoxon 檢定。"""
     settings, project = _load()
     qs = load_questions(questions)
-    modes = [m.value for m in (mode or list(SearchMode))]
+    specs = [_parse_spec(m) for m in (mode or all_spec_names())]
+    modes = [str(s) for s in specs]
     if cutoff is None:
         snapshot = project.evaluation.corpus_cutoff
     else:
         snapshot = None if cutoff.lower() == "none" else date.fromisoformat(cutoff)
     with PaperStore(settings.resolved_db_path) as store:
-        retriever = _make_retriever(store)
+        retriever = _make_retriever(store, rerank=any(s.rerank for s in specs))
         excluded = store.ids_added_after(snapshot) if snapshot else set()
         known = set(store.get_papers({p for q in qs for p in q.relevant_ids}))
         bad = sorted({p for q in qs for p in q.relevant_ids if p not in known or p in excluded})
@@ -360,7 +390,8 @@ def eval_retrieval(
             raise _fail(f"題庫標註的論文不在評估語料中（未入庫或晚於快照日）：{', '.join(bad)}")
 
         def run(query: str, m: str, depth: int) -> list[str]:
-            hits = retriever.search_ids(query, SearchMode(m), depth, exclude=excluded)
+            s = RetrievalSpec.parse(m)
+            hits = retriever.search_ids(query, s.mode, depth, exclude=excluded, rerank=s.rerank)
             return [pid for pid, _ in hits]
 
         result = run_retrieval_eval(qs, run, modes, seed=project.qa.seed)
@@ -376,6 +407,7 @@ def eval_retrieval(
             else retriever.index.count(),
             "excluded_after_cutoff": len(excluded),
             "prefetch_k": project.retrieval.prefetch_k,
+            "rerank": project.rerank.model_dump(),
             "questions_file": str(questions),
             "questions_sha256": hashlib.sha256(questions.read_bytes()).hexdigest(),
         }
