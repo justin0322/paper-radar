@@ -12,15 +12,17 @@
 > claim and refuses when there is no supporting evidence. Retrieval quality is evaluated on a
 > human-reviewed bilingual question set (Recall@k, MRR, nDCG with bootstrap CIs and
 > Holm-corrected Wilcoxon tests): hybrid + rerank reaches nDCG@10 0.938 vs 0.820 for dense alone.
-> No paid APIs.
-> **Status:** data pipeline, evaluation set, retrieval + rerank and CLI QA are done; QA
-> evaluation and a web UI are next.
+> End-to-end QA is scored from the same labels without an LLM judge: 92.3% of answerable questions
+> are answered with a citation to a labeled relevant paper, all 8 unanswerable questions are
+> refused, and no answer cites a paper outside the retrieved context. No paid APIs.
+> **Status:** data pipeline, evaluation set, retrieval + rerank, CLI QA and QA evaluation are
+> done; a web UI is next.
 
 追蹤 arXiv 語音／語音情緒辨識新論文的本機問答助理：用中文或英文提問，回答的每個說法附 arXiv 編號，
 找不到佐證就拒答。全部在本機執行（Ollama + Qdrant），不需要付費 API。
 
-> 開發中。目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索＋rerank**
-> 與 **CLI 問答**（附出處、拒答、引用檢查）；接下來是問答評估與網頁介面。
+> 開發中。目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索＋rerank**、
+> **CLI 問答**（附出處、拒答、引用檢查）與**問答評估**；接下來是網頁介面。
 
 ## 架構（目前）
 
@@ -116,6 +118,9 @@ uv run paper-radar ask "有哪些方法能讓語音情緒辨識不受 ASR 轉錄
 # 檢索評估：6 種檢索方式 × Recall@k、MRR、nDCG@10（bootstrap 95% CI），
 # 模式間與中英提問間 Wilcoxon 檢定（Holm 校正）；語料固定為 config 的快照日
 uv run paper-radar eval-retrieval
+
+# 問答評估：拒答正確率、引用正確率、回答語言（只用人工標註計分，不用 LLM 當評審）
+uv run paper-radar eval-qa
 ```
 
 ## 目前評估結果
@@ -135,6 +140,21 @@ uv run paper-radar eval-retrieval
   中英差距也不再顯著。
 
 完整數字、檢定與分析見 [eval/reports/retrieval-rerank-2026-12-11.md](eval/reports/retrieval-rerank-2026-12-11.md)。
+
+問答（hybrid + rerank 前 6 篇 → qwen3:8b；60 題，含 8 題資料庫中沒有佐證的題目）：
+
+| 指標 | 全部 [95% CI] | 中文提問 | 英文提問 |
+|---|---|---|---|
+| 有回答且引用到標註的相關論文（grounded） | 0.923 [0.846, 0.981] | 0.846 | 1.000 |
+| 不可回答題正確拒答 | 1.000（8/8） | 1.000 | 1.000 |
+| 可回答題誤拒 | 0.077（4/52） | 0.154 | 0.000 |
+| 引用了參考論文以外的編號 | 0.000（0/48） | 0.000 | 0.000 |
+| 引用中屬於相關論文的比例 | 0.958 [0.917, 0.993] | 0.962 | 0.955 |
+
+- 沒有捏造出處；錯誤都是「該答卻拒答」，沒有「該拒答卻編答案」。
+- 主要弱點是中文提問：3 題相關論文排第 1 仍被拒答（對應英文題都答對）。
+
+完整分析見 [eval/reports/qa-2026-12-11.md](eval/reports/qa-2026-12-11.md)。
 
 ### 設計說明
 
@@ -160,8 +180,8 @@ uv run ruff check . && uv run ruff format --check .
 - [x] 評估題庫：30 組中英對照題（含拒答題、多篇相關題），人工審核後才納入評估
 - [x] 檢索與問答：bge-m3 dense+sparse 增量向量化、Qdrant dense／sparse／hybrid 檢索、Ollama 問答（附出處、拒答、引用檢查）、檢索評估
 - [x] Rerank：bge-reranker-v2-m3，6 種檢索方式比較（含中英提問、Holm 校正）
+- [x] 問答評估：拒答正確率、引用正確率、回答語言，中英提問比較
 - [ ] 網頁介面
-- [ ] 問答評估：引用正確率、拒答正確率、回答涵蓋重點
 - [x] GitHub Actions CI：每次 push 執行 ruff 與離線單元測試（Python 3.11／3.12）
 - [ ] Agent 工具、MCP server、新論文摘要
 
