@@ -1,4 +1,4 @@
-"""題庫格式檢查：每題欄位齊全、id 唯一、中英成對、arXiv id 格式正確。"""
+"""題庫格式檢查（測試題庫與驗證題庫）：欄位齊全、id 唯一、中英成對、arXiv id 格式正確。"""
 
 from __future__ import annotations
 
@@ -9,19 +9,28 @@ from pathlib import Path
 
 import pytest
 
-QUESTIONS = Path(__file__).parent.parent / "eval" / "questions" / "questions.jsonl"
+QDIR = Path(__file__).parent.parent / "eval" / "questions"
+FILES = ["questions.jsonl", "dev.jsonl"]
 ARXIV_ID = re.compile(r"^(\d{4}\.\d{4,5}|[a-z\-]+(\.[A-Z]{2})?/\d{7})$")
 REQUIRED = {"id", "pair", "lang", "question", "relevant_ids", "answerable", "status"}
 
 
-def _load() -> list[dict]:
-    lines = QUESTIONS.read_text(encoding="utf-8").splitlines()
+def _load(name: str) -> list[dict]:
+    lines = (QDIR / name).read_text(encoding="utf-8").splitlines()
     return [json.loads(line) for line in lines if line.strip()]
 
 
-@pytest.fixture(scope="module")
-def questions() -> list[dict]:
-    return _load()
+@pytest.fixture(scope="module", params=FILES)
+def questions(request) -> list[dict]:
+    return _load(request.param)
+
+
+def test_dev_and_test_sets_do_not_overlap():
+    """驗證題（調 prompt 用）不可用到測試題的論文，也不可共用題號。"""
+    test, dev = _load("questions.jsonl"), _load("dev.jsonl")
+    assert not {q["pair"] for q in test} & {q["pair"] for q in dev}
+    test_papers = {p for q in test for p in q["relevant_ids"]}
+    assert not test_papers & {p for q in dev for p in q["relevant_ids"]}
 
 
 def test_required_fields_and_values(questions):
