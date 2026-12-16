@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import subprocess
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -440,6 +441,40 @@ def eval_qa(
     out = _write_result(out_dir, "qa", result)
     typer.echo(format_qa_report(result))
     typer.echo(f"\n完整結果（含每題回答）：{out}")
+
+
+@app.command()
+def serve(
+    host: Annotated[str, typer.Option(help="綁定位址；預設只開放本機")] = "127.0.0.1",
+    port: Annotated[int, typer.Option(help="埠號")] = 7860,
+) -> None:
+    """啟動網頁介面（需要 uv sync --extra embed --extra web）。"""
+    # Gradio 預設會把使用統計送到外部伺服器；本專案全部在本機執行，關閉
+    os.environ.setdefault("GRADIO_ANALYTICS_ENABLED", "False")
+    try:
+        from paper_radar.web.app import CSS, build_app
+        from paper_radar.web.backend import Backend
+    except ImportError:
+        raise _fail("缺少網頁介面套件，請先執行：uv sync --extra embed --extra web") from None
+    settings, project = _load()
+    spec = _parse_spec(project.qa.retrieval)
+    with PaperStore(settings.resolved_db_path, check_same_thread=False) as store:
+        retriever = _make_retriever(store, rerank=True)
+        llm = OllamaClient(settings.ollama_url, project.qa)
+        latest = store.recent_papers(1)
+        header = (
+            f"語料 {retriever.index.count():,} 篇"
+            + (f"（最新投稿 {latest[0]['first_submitted'][:10]}）" if latest else "")
+            + f" · 檢索 {spec} · LLM {project.qa.model} · 全部在本機執行"
+        )
+        backend = Backend(retriever, llm, store, project.qa.context_k)
+        demo = build_app(
+            backend, header=header, default_spec=str(spec), tags=sorted(project.keywords)
+        )
+        try:
+            demo.launch(server_name=host, server_port=port, css=CSS)
+        finally:
+            llm.close()
 
 
 def _resolve_snapshot(cutoff: str | None, project: ProjectConfig) -> date | None:
