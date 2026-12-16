@@ -8,12 +8,14 @@ import httpx
 from paper_radar.config import QAConfig
 from paper_radar.index.store import SearchMode
 from paper_radar.qa import (
+    PROMPTS,
     REFUSAL_MARK,
     OllamaClient,
     answer_question,
     build_messages,
     extract_citations,
     is_refusal,
+    translate_query,
 )
 from paper_radar.retrieval import SearchResult
 
@@ -103,3 +105,51 @@ def test_ollama_client_request_and_think_stripping() -> None:
     assert seen["path"] == "/api/chat"
     assert body["model"] == "m" and body["stream"] is False and body["think"] is False
     assert body["options"]["seed"] == 7 and body["options"]["temperature"] == 0.0
+
+
+def test_prompt_versions_and_language_hint() -> None:
+    v1 = build_messages("How?", CTX)
+    v2 = build_messages("How?", CTX, prompt_version="v2")
+    assert v1[0]["content"] == PROMPTS["v1"] and v2[0]["content"] == PROMPTS["v2"]
+    assert v1[1]["content"].endswith("Answer in English.")
+    assert "explanation line in English" in v2[1]["content"]
+    assert build_messages("怎麼做？", CTX, prompt_version="v2")[1]["content"].endswith(
+        "請用繁體中文回答（技術名詞保留英文）。"
+    )
+
+
+class _RecordingLLM:
+    def __init__(self, replies: list[str]) -> None:
+        self.replies = replies
+        self.calls: list[list[dict[str, str]]] = []
+
+    def chat(self, messages: list[dict[str, str]]) -> str:
+        self.calls.append(messages)
+        return self.replies[len(self.calls) - 1]
+
+
+class _QueryRecorder(_FakeRetriever):
+    def __init__(self) -> None:
+        self.queries: list[str] = []
+
+    def search(self, query, mode, k, rerank=False, exclude=()):  # type: ignore[no-untyped-def]
+        self.queries.append(query)
+        return super().search(query, mode, k, rerank, exclude)
+
+
+def test_translate_query_only_for_chinese() -> None:
+    llm = _RecordingLLM(["A study on SER.\nHow are ASR errors handled?"])
+    out = translate_query("ASR 錯誤怎麼處理？", llm)
+    assert out == "A study on SER. How are ASR errors handled?"
+    assert translate_query("Already English", llm) == "Already English"
+    assert len(llm.calls) == 1
+
+
+def test_answer_question_translates_for_retrieval_but_answers_original() -> None:
+    llm = _RecordingLLM(["How are ASR errors handled?", "答 [arXiv:2401.00001]"])
+    r = _QueryRecorder()
+    res = answer_question("ASR 錯誤怎麼處理？", r, llm, 2, translate=True, prompt_version="v2")
+    assert r.queries == ["How are ASR errors handled?"]
+    assert res.retrieval_query == "How are ASR errors handled?"
+    assert "問題：ASR 錯誤怎麼處理？" in llm.calls[1][1]["content"]
+    assert llm.calls[1][0]["content"] == PROMPTS["v2"]

@@ -98,7 +98,11 @@ class Backend:
         llm: ChatModel,
         store: RecentSource,
         context_k: int,
+        prompt_version: str = "v1",
+        translate: bool = False,
     ) -> None:
+        self.prompt_version = prompt_version
+        self.translate = translate
         self.retriever = retriever
         self.llm = llm
         self.store = store
@@ -112,7 +116,15 @@ class Backend:
         spec = RetrievalSpec.parse(spec_name)
         try:
             with self._lock:
-                r = answer_question(question, self.retriever, self.llm, k or self.context_k, spec)
+                r = answer_question(
+                    question,
+                    self.retriever,
+                    self.llm,
+                    k or self.context_k,
+                    spec,
+                    prompt_version=self.prompt_version,
+                    translate=self.translate,
+                )
         except httpx.HTTPError as exc:
             return f"> **錯誤**：呼叫本機 LLM（Ollama）失敗：{exc}", ""
         cited = set(r.citations)

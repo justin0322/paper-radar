@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -65,6 +66,8 @@ class QAConfig(BaseModel):
     seed: int = 42
     num_ctx: int = Field(default=8192, gt=0)
     timeout_s: float = Field(default=300, gt=0)
+    prompt_version: Literal["v1", "v2"] = "v2"  # 見 qa.py 的 PROMPTS
+    translate_query: bool = True  # 中文問題先由 LLM 翻成英文再檢索
 
 
 class EvaluationConfig(BaseModel):

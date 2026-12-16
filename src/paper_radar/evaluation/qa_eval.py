@@ -58,6 +58,7 @@ class QARecord:
     context_ids: list[str]
     relevant_ids: list[str]
     seconds: float
+    retrieval_query: str
     scores: dict[str, float | None]
 
 
@@ -131,6 +132,7 @@ def run_qa_eval(
             context_ids=[c.arxiv_id for c in r.contexts],
             relevant_ids=list(q.relevant_ids),
             seconds=round(r.seconds, 2),
+            retrieval_query=r.retrieval_query or q.question,
             scores=score_answer(q, r),
         )
         records.append(rec)

@@ -30,7 +30,7 @@ from paper_radar.ingest.harvest import Harvester, NotBackfilledError
 from paper_radar.ingest.oai_client import HarvestError, OaiClient
 from paper_radar.ingest.parser import OaiError, normalize_arxiv_id
 from paper_radar.models import DeletedRecord
-from paper_radar.qa import OllamaClient, QAResult, answer_question
+from paper_radar.qa import PROMPTS, OllamaClient, QAResult, answer_question, translate_query
 from paper_radar.retrieval import RetrievalSpec, Retriever, all_spec_names
 from paper_radar.storage.db import HarvestStats, PaperStore, UpsertOutcome
 
@@ -336,7 +336,15 @@ def ask(
         retriever = _make_retriever(store, rerank=spec.rerank)
         llm = OllamaClient(settings.ollama_url, project.qa)
         try:
-            r = answer_question(question, retriever, llm, k or project.qa.context_k, spec)
+            r = answer_question(
+                question,
+                retriever,
+                llm,
+                k or project.qa.context_k,
+                spec,
+                prompt_version=project.qa.prompt_version,
+                translate=project.qa.translate_query,
+            )
         except httpx.HTTPError as exc:
             raise _fail(
                 f"呼叫 Ollama 失敗（{settings.ollama_url}，模型 {project.qa.model}）：{exc}"
@@ -373,6 +381,9 @@ def eval_retrieval(
         str | None,
         typer.Option(help="語料快照日 YYYY-MM-DD（含），預設用 config；'none' 表示用整個索引"),
     ] = None,
+    translate: Annotated[
+        bool, typer.Option(help="中文題先用 LLM 翻成英文再檢索（需要 Ollama）")
+    ] = False,
 ) -> None:
     """檢索評估：Recall@k、MRR、nDCG（bootstrap 95% CI），模式間與中英間 Wilcoxon 檢定。"""
     settings, project = _load()
@@ -384,13 +395,26 @@ def eval_retrieval(
         retriever = _make_retriever(store, rerank=any(s.rerank for s in specs))
         excluded = _snapshot_exclusions(store, snapshot, qs)
 
+        llm = OllamaClient(settings.ollama_url, project.qa) if translate else None
+        translated: dict[str, str] = {}  # 每題只翻一次，各檢索方式共用
+
         def run(query: str, m: str, depth: int) -> list[str]:
+            if llm is not None:
+                if query not in translated:
+                    translated[query] = translate_query(query, llm)
+                query = translated[query]
             s = RetrievalSpec.parse(m)
             hits = retriever.search_ids(query, s.mode, depth, exclude=excluded, rerank=s.rerank)
             return [pid for pid, _ in hits]
 
-        result = run_retrieval_eval(qs, run, modes, seed=project.qa.seed)
+        try:
+            result = run_retrieval_eval(qs, run, modes, seed=project.qa.seed)
+        finally:
+            if llm is not None:
+                llm.close()
         result["meta"] = _eval_meta(project, store, retriever, snapshot, excluded, questions)
+        result["meta"]["translate_query"] = translate
+        result["meta"]["translations"] = {q: t for q, t in translated.items() if q != t}
     _echo_corpus(result["meta"])
     out = _write_result(out_dir, "retrieval", result)
     typer.echo(format_report(result))
@@ -406,9 +430,24 @@ def eval_qa(
         typer.Option(help="語料快照日 YYYY-MM-DD（含），預設用 config；'none' 表示用整個索引"),
     ] = None,
     k: Annotated[int | None, typer.Option("-k", help="送進 LLM 的論文篇數")] = None,
+    prompt_version: Annotated[
+        str | None, typer.Option(help="prompt 版本（v1、v2），預設用 config")
+    ] = None,
+    translate: Annotated[
+        bool | None,
+        typer.Option("--translate/--no-translate", help="中文題先翻成英文再檢索，預設用 config"),
+    ] = None,
 ) -> None:
     """問答評估：拒答正確率、引用正確率（含不可回答題），中英提問 McNemar 檢定。"""
     settings, project = _load()
+    overrides: dict[str, Any] = {}
+    if prompt_version is not None:
+        if prompt_version not in PROMPTS:
+            raise _fail(f"未知的 prompt 版本：{prompt_version}（可用：{', '.join(PROMPTS)}）")
+        overrides["prompt_version"] = prompt_version
+    if translate is not None:
+        overrides["translate_query"] = translate
+    project = project.model_copy(update={"qa": project.qa.model_copy(update=overrides)})
     qs = load_questions(questions)
     spec = _parse_spec(project.qa.retrieval)
     context_k = k or project.qa.context_k
@@ -419,7 +458,16 @@ def eval_qa(
         llm = OllamaClient(settings.ollama_url, project.qa)
 
         def answer(question: str) -> QAResult:
-            return answer_question(question, retriever, llm, context_k, spec, exclude=excluded)
+            return answer_question(
+                question,
+                retriever,
+                llm,
+                context_k,
+                spec,
+                exclude=excluded,
+                prompt_version=project.qa.prompt_version,
+                translate=project.qa.translate_query,
+            )
 
         def progress(i: int, n: int, rec: QARecord) -> None:
             status = "拒答" if rec.refused else f"引用 {len(rec.citations)} 篇"
@@ -467,7 +515,14 @@ def serve(
             + (f"（最新投稿 {latest[0]['first_submitted'][:10]}）" if latest else "")
             + f" · 檢索 {spec} · LLM {project.qa.model} · 全部在本機執行"
         )
-        backend = Backend(retriever, llm, store, project.qa.context_k)
+        backend = Backend(
+            retriever,
+            llm,
+            store,
+            project.qa.context_k,
+            prompt_version=project.qa.prompt_version,
+            translate=project.qa.translate_query,
+        )
         demo = build_app(
             backend, header=header, default_spec=str(spec), tags=sorted(project.keywords)
         )
