@@ -15,14 +15,18 @@
 > End-to-end QA is scored from the same labels without an LLM judge: 92.3% of answerable questions
 > are answered with a citation to a labeled relevant paper, all 8 unanswerable questions are
 > refused, and no answer cites a paper outside the retrieved context. No paid APIs.
-> **Status:** data pipeline, evaluation set, retrieval + rerank, CLI QA and QA evaluation are
-> done; a web UI is next.
+> A local Gradio web UI offers QA with linked citations, retrieval-only search and a feed of the
+> latest papers by keyword tag.
+> **Status:** data pipeline, evaluation set, retrieval + rerank, QA (CLI and web UI) and QA
+> evaluation are done.
 
 追蹤 arXiv 語音／語音情緒辨識新論文的本機問答助理：用中文或英文提問，回答的每個說法附 arXiv 編號，
 找不到佐證就拒答。全部在本機執行（Ollama + Qdrant），不需要付費 API。
 
-> 開發中。目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索＋rerank**、
-> **CLI 問答**（附出處、拒答、引用檢查）與**問答評估**；接下來是網頁介面。
+> 目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索＋rerank**、
+> **問答**（CLI 與網頁介面，附出處、拒答、引用檢查）與**問答評估**。
+
+![網頁介面：問答分頁，回答附 arXiv 出處，★ 為回答有引用的參考論文](docs/images/web-ui.jpg)
 
 ## 架構（目前）
 
@@ -46,6 +50,8 @@ Ollama（qwen3:8b，temperature 0、固定 seed）只根據前 6 篇摘要回答
    │  每句附 [arXiv:編號]；證據不足 → 以固定標記拒答
    ▼
 引用檢查：標出未附出處的回答、引用了檢索結果以外編號的回答
+   ▼
+介面：CLI（search / ask）、Gradio 網頁（問答、檢索、最新論文）
 ```
 
 ## 需求
@@ -123,6 +129,19 @@ uv run paper-radar eval-retrieval
 uv run paper-radar eval-qa
 ```
 
+## 網頁介面
+
+```bash
+uv sync --extra embed --extra web
+uv run paper-radar serve          # http://127.0.0.1:7860，預設只開放本機
+```
+
+- **問答**：回答中的 arXiv 編號可直接點開；參考論文以 ★ 標出回答有引用的篇章，點標題展開摘要；拒答與可疑引用會另外標示。
+- **檢索**：不經 LLM，可切換 6 種檢索方式比較結果。
+- **最新論文**：依投稿日列出新論文，可依關鍵字標記（ser、speech_llm 等）篩選。
+
+GPU 模型與 SQLite 連線不是 thread-safe，所有請求依序處理；Gradio 的使用統計已關閉。
+
 ## 目前評估結果
 
 檢索（88,142 篇語料快照、52 題中英對照可回答題，參數皆未依題庫調整）：
@@ -181,7 +200,7 @@ uv run ruff check . && uv run ruff format --check .
 - [x] 檢索與問答：bge-m3 dense+sparse 增量向量化、Qdrant dense／sparse／hybrid 檢索、Ollama 問答（附出處、拒答、引用檢查）、檢索評估
 - [x] Rerank：bge-reranker-v2-m3，6 種檢索方式比較（含中英提問、Holm 校正）
 - [x] 問答評估：拒答正確率、引用正確率、回答語言，中英提問比較
-- [ ] 網頁介面
+- [x] 網頁介面：Gradio（問答、檢索、最新論文）
 - [x] GitHub Actions CI：每次 push 執行 ruff 與離線單元測試（Python 3.11／3.12）
 - [ ] Agent 工具、MCP server、新論文摘要
 
