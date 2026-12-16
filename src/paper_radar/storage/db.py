@@ -116,11 +116,12 @@ def _iso(dt: datetime) -> str:
 
 
 class PaperStore:
-    def __init__(self, path: Path | str) -> None:
+    def __init__(self, path: Path | str, check_same_thread: bool = True) -> None:
+        """check_same_thread=False 給網頁介面用（處理函式在 worker thread，呼叫端自行加鎖）。"""
         self.path = Path(path)
         if str(path) != ":memory:":
             self.path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(path))
+        self.conn = sqlite3.connect(str(path), check_same_thread=check_same_thread)
         self.conn.row_factory = sqlite3.Row
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA foreign_keys=ON")
@@ -301,6 +302,26 @@ class PaperStore:
             ids,
         )
         return {r["arxiv_id"]: r for r in rows}
+
+    def recent_papers(self, limit: int, tag: str | None = None) -> list[sqlite3.Row]:
+        """依 v1 投稿日由新到舊；tag 為關鍵字標記（例如 ser），None 表示不限。"""
+        where = "p.deleted = 0"
+        args: list[object] = []
+        if tag:
+            where += (
+                " AND EXISTS (SELECT 1 FROM paper_tags t"
+                " WHERE t.arxiv_id = p.arxiv_id AND t.tag = ?)"
+            )
+            args.append(tag)
+        args.append(limit)
+        return self.conn.execute(
+            f"""SELECT p.arxiv_id, p.title, p.abstract, p.primary_category, p.first_submitted,
+                       (SELECT group_concat(tag, ' ') FROM paper_tags t
+                         WHERE t.arxiv_id = p.arxiv_id) AS tags
+                FROM papers p WHERE {where}
+                ORDER BY p.first_submitted DESC, p.arxiv_id DESC LIMIT ?""",
+            args,
+        ).fetchall()
 
     def replace_all_tags(self, tags_by_id: dict[str, set[str]]) -> None:
         with self.transaction():
