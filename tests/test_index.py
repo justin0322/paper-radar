@@ -127,6 +127,7 @@ def test_search_modes_find_matching_paper(
     assert results[0].arxiv_id == "2501.00002"
     assert results[0].rank == 1
     assert results[0].title.startswith("Retrieval augmented")
+    assert results[0].authors == ("A. Author", "B. Author")
 
 
 @pytest.mark.parametrize("mode", list(SearchMode))

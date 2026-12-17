@@ -55,10 +55,23 @@ _CITE = re.compile(r"arXiv:\s*(\d{4}\.\d{4,5})(?:v\d+)?", re.IGNORECASE)
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 
-def build_context(results: Sequence[SearchResult]) -> str:
-    return "\n\n".join(
-        f"[arXiv:{r.arxiv_id}] {r.title}（{r.first_submitted}）\n{r.abstract}" for r in results
-    )
+MAX_CONTEXT_AUTHORS = 10  # 大型合作論文可能有上百位作者，只列前幾位
+
+
+def format_authors(authors: Sequence[str], limit: int = MAX_CONTEXT_AUTHORS) -> str:
+    if len(authors) <= limit:
+        return ", ".join(authors)
+    return f"{', '.join(authors[:limit])}, et al.（共 {len(authors)} 位）"
+
+
+def build_context(results: Sequence[SearchResult], include_authors: bool = False) -> str:
+    def one(r: SearchResult) -> str:
+        head = f"[arXiv:{r.arxiv_id}] {r.title}（{r.first_submitted}）"
+        if include_authors and r.authors:
+            head += f"\n作者：{format_authors(r.authors)}"
+        return f"{head}\n{r.abstract}"
+
+    return "\n\n".join(one(r) for r in results)
 
 
 _CJK = re.compile(r"[一-鿿]")
@@ -78,10 +91,13 @@ def answer_language_hint(question: str, prompt_version: str = "v1") -> str:
 
 
 def build_messages(
-    question: str, results: Sequence[SearchResult], prompt_version: str = "v1"
+    question: str,
+    results: Sequence[SearchResult],
+    prompt_version: str = "v1",
+    include_authors: bool = False,
 ) -> list[dict[str, str]]:
     user = (
-        f"參考論文：\n\n{build_context(results)}\n\n問題：{question}\n\n"
+        f"參考論文：\n\n{build_context(results, include_authors)}\n\n問題：{question}\n\n"
         f"{answer_language_hint(question, prompt_version)}"
     )
     return [
@@ -184,16 +200,18 @@ def answer_question(
     exclude: Collection[str] = (),
     prompt_version: str = "v1",
     translate: bool = False,
+    include_authors: bool = False,
 ) -> QAResult:
     """exclude：不可當參考論文的 arXiv id（評估時排除語料快照之後才入庫的論文）。
 
     translate：中文問題先翻成英文再檢索與 rerank；回答仍針對原始問題、用原本的語言。
+    include_authors：參考論文附上作者（只影響送進 LLM 的內容，不影響檢索）。
     """
     spec = spec or RetrievalSpec(SearchMode.HYBRID, rerank=True)
     start = time.monotonic()
     query = translate_query(question, llm) if translate else question
     contexts = retriever.search(query, spec.mode, context_k, rerank=spec.rerank, exclude=exclude)
-    text = llm.chat(build_messages(question, contexts, prompt_version))
+    text = llm.chat(build_messages(question, contexts, prompt_version, include_authors))
     cited = extract_citations(text)
     allowed = {r.arxiv_id for r in contexts}
     return QAResult(

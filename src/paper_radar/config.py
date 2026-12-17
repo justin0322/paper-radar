@@ -68,6 +68,7 @@ class QAConfig(BaseModel):
     timeout_s: float = Field(default=300, gt=0)
     prompt_version: Literal["v1", "v2"] = "v2"  # 見 qa.py 的 PROMPTS
     translate_query: bool = True  # 中文問題先由 LLM 翻成英文再檢索
+    context_authors: bool = False  # 參考論文附上作者；驗證題沒有改善，預設關閉
 
 
 class EvaluationConfig(BaseModel):

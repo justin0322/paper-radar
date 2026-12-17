@@ -344,6 +344,7 @@ def ask(
                 spec,
                 prompt_version=project.qa.prompt_version,
                 translate=project.qa.translate_query,
+                include_authors=project.qa.context_authors,
             )
         except httpx.HTTPError as exc:
             raise _fail(
@@ -437,6 +438,10 @@ def eval_qa(
         bool | None,
         typer.Option("--translate/--no-translate", help="中文題先翻成英文再檢索，預設用 config"),
     ] = None,
+    authors: Annotated[
+        bool | None,
+        typer.Option("--authors/--no-authors", help="參考論文附上作者，預設用 config"),
+    ] = None,
 ) -> None:
     """問答評估：拒答正確率、引用正確率（含不可回答題），中英提問 McNemar 檢定。"""
     settings, project = _load()
@@ -447,6 +452,8 @@ def eval_qa(
         overrides["prompt_version"] = prompt_version
     if translate is not None:
         overrides["translate_query"] = translate
+    if authors is not None:
+        overrides["context_authors"] = authors
     project = project.model_copy(update={"qa": project.qa.model_copy(update=overrides)})
     qs = load_questions(questions)
     spec = _parse_spec(project.qa.retrieval)
@@ -467,6 +474,7 @@ def eval_qa(
                 exclude=excluded,
                 prompt_version=project.qa.prompt_version,
                 translate=project.qa.translate_query,
+                include_authors=project.qa.context_authors,
             )
 
         def progress(i: int, n: int, rec: QARecord) -> None:
@@ -522,6 +530,7 @@ def serve(
             project.qa.context_k,
             prompt_version=project.qa.prompt_version,
             translate=project.qa.translate_query,
+            include_authors=project.qa.context_authors,
         )
         demo = build_app(
             backend, header=header, default_spec=str(spec), tags=sorted(project.keywords)

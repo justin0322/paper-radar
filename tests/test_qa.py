@@ -12,8 +12,10 @@ from paper_radar.qa import (
     REFUSAL_MARK,
     OllamaClient,
     answer_question,
+    build_context,
     build_messages,
     extract_citations,
+    format_authors,
     is_refusal,
     translate_query,
 )
@@ -48,6 +50,26 @@ def test_build_messages_includes_ids_titles_and_question() -> None:
     assert user.rstrip().endswith("請用繁體中文回答（技術名詞保留英文）。")
     en = build_messages("How are ASR errors handled?", CTX)[1]["content"]
     assert en.rstrip().endswith("Answer in English.")
+
+
+def test_build_context_authors_only_when_enabled() -> None:
+    authors = ("A. Mohamed", "H. Lee")
+    ctx = [SearchResult(1, "2205.10643", 0.9, "SSL review", "Abs.", "2022-05-21", authors)]
+    assert "作者" not in build_context(ctx)
+    on = build_context(ctx, include_authors=True)
+    assert on == "[arXiv:2205.10643] SSL review（2022-05-21）\n作者：A. Mohamed, H. Lee\nAbs."
+    # 沒有作者資料時不輸出空的作者行
+    assert "作者" not in build_context(CTX, include_authors=True)
+    msgs = build_messages("誰寫的？", ctx, include_authors=True)
+    assert "作者：A. Mohamed, H. Lee" in msgs[1]["content"]
+
+
+def test_format_authors_truncates_long_lists() -> None:
+    names = [f"Author {i}" for i in range(1, 13)]
+    assert format_authors(names[:3]) == "Author 1, Author 2, Author 3"
+    out = format_authors(names)
+    assert out.startswith("Author 1, ") and "Author 10, et al.（共 12 位）" in out
+    assert "Author 11" not in out
 
 
 class _FakeRetriever:

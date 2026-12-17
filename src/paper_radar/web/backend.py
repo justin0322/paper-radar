@@ -100,9 +100,11 @@ class Backend:
         context_k: int,
         prompt_version: str = "v1",
         translate: bool = False,
+        include_authors: bool = False,
     ) -> None:
         self.prompt_version = prompt_version
         self.translate = translate
+        self.include_authors = include_authors
         self.retriever = retriever
         self.llm = llm
         self.store = store
@@ -124,6 +126,7 @@ class Backend:
                     spec,
                     prompt_version=self.prompt_version,
                     translate=self.translate,
+                    include_authors=self.include_authors,
                 )
         except httpx.HTTPError as exc:
             return f"> **錯誤**：呼叫本機 LLM（Ollama）失敗：{exc}", ""

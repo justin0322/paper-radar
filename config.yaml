@@ -49,6 +49,7 @@ qa:
   timeout_s: 300
   prompt_version: v2     # v1 初版；v2 減少中文提問的誤拒（依驗證題 eval/questions/dev.jsonl 選定）
   translate_query: true  # 中文問題先由 LLM 翻成英文再檢索（回答仍用中文）
+  context_authors: false  # 參考論文附上作者（最多列 10 位）；驗證題沒有改善，預設關閉
 
 evaluation:
   # 語料快照：只用這天（含，UTC）以前入庫的論文評估。資料庫每天增長，

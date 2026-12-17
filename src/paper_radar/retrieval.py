@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Collection
 from dataclasses import dataclass
 
@@ -45,6 +46,7 @@ class SearchResult:
     title: str
     abstract: str
     first_submitted: str  # YYYY-MM-DD
+    authors: tuple[str, ...] = ()
 
 
 class Retriever:
@@ -109,6 +111,7 @@ class Retriever:
                 title=rows[pid]["title"],
                 abstract=rows[pid]["abstract"],
                 first_submitted=rows[pid]["first_submitted"][:10],
+                authors=tuple(json.loads(rows[pid]["authors_json"] or "[]")),
             )
             for i, (pid, score) in enumerate(hits, start=1)
             if pid in rows
