@@ -44,6 +44,10 @@
 | 2026-12-16 | 預設只綁 127.0.0.1，並關閉 Gradio 使用統計（`GRADIO_ANALYTICS_ENABLED=False`） | 不對外開放；Gradio 預設會送使用統計到外部伺服器，與「全部在本機執行」不符 |
 | 2026-12-17 | 每日排程改為 `scripts/daily.sh`：抓取 → 增量索引 → 新論文摘要；容器沒在跑時先啟動、做完停掉 | 之前只抓取不索引，新論文要手動 `index` 才查得到；Docker 不一定常駐（GPU 可能要讓給其他程式），所以腳本自己管理容器並恢復原狀 |
 | 2026-12-17 | 新論文摘要只收帶關鍵字標記的論文，每篇一次 LLM 呼叫，只根據摘要 | 2026-12-15～17 每天入庫 123–235 篇，帶標記的 19–43 篇；全部摘要太長也太慢（實測 24 篇約 45 秒） |
+| 2026-12-17 | MCP server 用官方 Python SDK（`mcp` 2.x 的 `MCPServer`），stdio 傳輸，放在選用相依 `mcp` | 只在本機給 client 使用，不需要開網路埠；stdout 是協定通道，載入模型時把第三方套件的輸出轉到 stderr |
+| 2026-12-17 | 工具邏輯放在不依賴 MCP 的 `agent_tools.py`，回傳 JSON 友善的 dict；`mcp_server.py` 只負責註冊 | 之後做本機 agent 可以重用同一組工具；CI 安裝 `mcp`（純 Python、很小），用 in-memory client 測試整個協定 |
+| 2026-12-17 | 所有工具標成唯讀；預期中的錯誤轉成 MCP `ToolError` | 錯誤訊息（例如「資料庫沒有這篇」「Qdrant 沒開」）要讓模型看得到；其他例外只回傳通用訊息 |
+| 2026-12-17 | SDK 在 worker thread 執行同步工具：SQLite 以 `check_same_thread=False` 開啟，所有呼叫共用一把鎖 | 和網頁介面相同的作法；GPU 模型與 SQLite 連線都不是 thread-safe |
 | 2026-12-04 | Docker image 釘版本：`qdrant/qdrant:v1.20.3`、`ollama/ollama:0.40.21`；埠只綁 127.0.0.1 | 可重現、不對外開放 |
 
 ## OAI-PMH 實測重點（2026-12-04）

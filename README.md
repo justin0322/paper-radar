@@ -17,15 +17,16 @@
 > refused, and no answer cites a paper outside the retrieved context. No paid APIs.
 > A local Gradio web UI offers QA with linked citations, retrieval-only search and a feed of the
 > latest papers by keyword tag. A daily job harvests new papers, updates the index and writes a
-> Markdown digest of keyword-matched papers summarized by the local LLM.
-> **Status:** data pipeline, evaluation set, retrieval + rerank, QA (CLI and web UI), QA
+> Markdown digest of keyword-matched papers summarized by the local LLM. An MCP server exposes
+> search, cited QA, paper lookup, latest papers and digests as read-only tools for MCP clients.
+> **Status:** data pipeline, evaluation set, retrieval + rerank, QA (CLI, web UI and MCP), QA
 > evaluation and the daily digest are done.
 
 追蹤 arXiv 語音／語音情緒辨識新論文的本機問答助理：用中文或英文提問，回答的每個說法附 arXiv 編號，
 找不到佐證就拒答。全部在本機執行（Ollama + Qdrant），不需要付費 API。
 
 > 目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索＋rerank**、
-> **問答**（CLI 與網頁介面，附出處、拒答、引用檢查）、**問答評估**與**每日新論文摘要**。
+> **問答**（CLI、網頁介面與 MCP server，附出處、拒答、引用檢查）、**問答評估**與**每日新論文摘要**。
 
 ![網頁介面：問答分頁，回答附 arXiv 出處，★ 為回答有引用的參考論文](docs/images/web-ui.jpg)
 
@@ -52,7 +53,7 @@ Ollama（qwen3:8b，temperature 0、固定 seed）只根據前 6 篇摘要回答
    ▼
 引用檢查：標出未附出處的回答、引用了檢索結果以外編號的回答
    ▼
-介面：CLI（search / ask）、Gradio 網頁（問答、檢索、最新論文）
+介面：CLI（search / ask）、Gradio 網頁（問答、檢索、最新論文）、MCP server（6 個唯讀工具）
 
 每日排程：fetch-daily → index（增量）→ digest（當天入庫、符合關鍵字的論文，LLM 依摘要寫重點）
 ```
@@ -167,6 +168,44 @@ uv run paper-radar serve          # http://127.0.0.1:7860，預設只開放本�
 
 GPU 模型與 SQLite 連線不是 thread-safe，所有請求依序處理；Gradio 的使用統計已關閉。
 
+## MCP server
+
+讓支援 [Model Context Protocol](https://modelcontextprotocol.io) 的 client（Claude Desktop、Claude Code、
+其他 agent）直接查本機論文庫。使用 stdio 傳輸，只在本機執行，所有工具都是唯讀的。
+
+```bash
+uv sync --extra embed --extra mcp
+uv run paper-radar mcp
+```
+
+| 工具 | 用途 | 需要 |
+|---|---|---|
+| `search_papers` | 檢索論文（不經 LLM），回傳標題、分數、摘要與連結；可選檢索方式 | Qdrant |
+| `ask_papers` | 本機 LLM 依摘要回答並附 arXiv 編號；回傳引用、可疑引用與參考論文 | Qdrant、Ollama |
+| `get_paper` | 依 arXiv 編號或網址取得單篇 metadata 與摘要 | SQLite |
+| `recent_papers` | 依投稿日列出新論文，可依關鍵字標記篩選 | SQLite |
+| `list_tags` | 列出關鍵字標記與關鍵字 | — |
+| `get_digest` | 取得每日新論文摘要（Markdown） | — |
+
+- 向量模型與 reranker 在第一次檢索時才載入（約 10 秒），只查 SQLite 的工具不必等。
+- 參數錯誤、找不到論文或服務沒開時，錯誤訊息會回給 client（`is_error`），不會讓 server 中斷。
+
+Windows 上的 MCP client 透過 WSL 啟動，設定範例（Claude Desktop 的 `claude_desktop_config.json`）：
+
+```json
+{
+  "mcpServers": {
+    "paper-radar": {
+      "command": "wsl.exe",
+      "args": ["-d", "Ubuntu-24.04", "--", "bash", "-lc",
+               "cd ~/projects/paper-radar && uv run --extra embed --extra mcp paper-radar mcp"]
+    }
+  }
+}
+```
+
+用到 `search_papers`、`ask_papers` 時需要先 `docker compose start`。
+
 ## 目前評估結果
 
 檢索（88,142 篇語料快照、52 題中英對照可回答題，參數皆未依題庫調整）：
@@ -235,7 +274,8 @@ uv run ruff check . && uv run ruff format --check .
 - [x] 網頁介面：Gradio（問答、檢索、最新論文）
 - [x] GitHub Actions CI：每次 push 執行 ruff 與離線單元測試（Python 3.11／3.12）
 - [x] 每日排程：抓取、增量索引、新論文摘要
-- [ ] Agent 工具、MCP server
+- [x] MCP server：檢索、問答、查詢單篇、最新論文、每日摘要（唯讀工具）
+- [ ] 本機 agent：由本機 LLM 自行規劃並呼叫上述工具
 
 ## 資料使用
 
