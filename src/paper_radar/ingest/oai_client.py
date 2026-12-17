@@ -74,8 +74,8 @@ class OaiClient:
                 resp = self._http.get(self._cfg.oai_base_url, params=params)
             except httpx.TransportError as exc:
                 delay = self._backoff(attempt)
-                log.warning("連線錯誤 %s，%.0f 秒後重試（第 %d 次）", exc, delay, attempt + 1)
-                attempt = self._next_attempt(attempt, exc)
+                attempt = self._next_attempt(attempt, exc)  # 次數用完就丟出，不再印「將重試」
+                log.warning("連線錯誤 %s，%.0f 秒後重試（第 %d 次）", exc, delay, attempt)
                 self._sleep(delay)
                 continue
 
@@ -83,17 +83,15 @@ class OaiClient:
                 return resp.content
             if resp.status_code in RETRYABLE_STATUS:
                 delay = self._retry_after(resp) or self._backoff(attempt)
-                log.warning(
-                    "HTTP %d，%.0f 秒後重試（第 %d 次）", resp.status_code, delay, attempt + 1
-                )
                 attempt = self._next_attempt(attempt, HarvestError(f"HTTP {resp.status_code}"))
+                log.warning("HTTP %d，%.0f 秒後重試（第 %d 次）", resp.status_code, delay, attempt)
                 self._sleep(delay)
                 continue
             raise HarvestError(f"HTTP {resp.status_code}: {resp.text[:300]}")
 
     def _next_attempt(self, attempt: int, exc: Exception) -> int:
         if attempt >= self._cfg.max_retries:
-            raise HarvestError(f"重試 {self._cfg.max_retries} 次仍失敗") from exc
+            raise HarvestError(f"重試 {self._cfg.max_retries} 次仍失敗（最後一次：{exc}）") from exc
         return attempt + 1
 
     def _backoff(self, attempt: int) -> float:
