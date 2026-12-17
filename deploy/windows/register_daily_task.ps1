@@ -1,10 +1,10 @@
 ﻿<#
 .SYNOPSIS
-  在 Windows 工作排程器註冊（或移除）paper-radar 每日增量抓取。
+  在 Windows 工作排程器註冊（或移除）paper-radar 每日排程（抓取、索引、新論文摘要）。
 
 .DESCRIPTION
   WSL 閒置時會自動關機，Linux 端 cron 不可靠，所以由 Windows 排程每天叫醒 WSL 執行
-  scripts/fetch_daily.sh。只在使用者登入時執行（不需要儲存密碼、不需要系統管理員權限）；
+  scripts/daily.sh。只在使用者登入時執行（不需要儲存密碼、不需要系統管理員權限）；
   錯過時間（例如關機）會在下次開機登入後補跑。
 
 .EXAMPLE
@@ -28,7 +28,7 @@ if ($Unregister) {
     return
 }
 
-$wslArgs = "-d $Distro -- bash -lc `"$RepoPath/scripts/fetch_daily.sh`""
+$wslArgs = "-d $Distro -- bash -lc `"$RepoPath/scripts/daily.sh`""
 $action = New-ScheduledTaskAction -Execute "wsl.exe" -Argument $wslArgs
 $trigger = New-ScheduledTaskTrigger -Daily -At $Time
 $settings = New-ScheduledTaskSettingsSet `
@@ -41,7 +41,7 @@ $principal = New-ScheduledTaskPrincipal `
 
 Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
     -Settings $settings -Principal $principal `
-    -Description "paper-radar：每天抓 arXiv 增量（OAI-PMH），log 在 $RepoPath/data/logs/" `
+    -Description "paper-radar：每天抓 arXiv 增量、更新索引、產生新論文摘要，log 在 $RepoPath/data/logs/" `
     -Force | Out-Null
 
 $task = Get-ScheduledTask -TaskName $TaskName
