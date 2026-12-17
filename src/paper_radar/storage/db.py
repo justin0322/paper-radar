@@ -323,6 +323,23 @@ class PaperStore:
             args,
         ).fetchall()
 
+    def papers_added_on(self, day: date, tags: Iterable[str] = ()) -> list[sqlite3.Row]:
+        """這天（UTC）第一次入庫、帶任一關鍵字標記的論文；tags 為空表示任何標記都算。"""
+        wanted = sorted(set(tags))
+        tag_filter = f" AND t.tag IN ({','.join('?' * len(wanted))})" if wanted else ""
+        return self.conn.execute(
+            f"""SELECT p.arxiv_id, p.title, p.abstract, p.authors_json, p.primary_category,
+                       p.first_submitted,
+                       (SELECT group_concat(tag, ' ') FROM paper_tags t
+                         WHERE t.arxiv_id = p.arxiv_id) AS tags
+                FROM papers p
+                WHERE p.deleted = 0 AND substr(p.created_at, 1, 10) = ?
+                  AND EXISTS (SELECT 1 FROM paper_tags t
+                               WHERE t.arxiv_id = p.arxiv_id{tag_filter})
+                ORDER BY p.arxiv_id""",
+            [day.isoformat(), *wanted],
+        ).fetchall()
+
     def replace_all_tags(self, tags_by_id: dict[str, set[str]]) -> None:
         with self.transaction():
             self.conn.execute("DELETE FROM paper_tags")

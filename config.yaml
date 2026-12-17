@@ -51,6 +51,11 @@ qa:
   translate_query: true  # 中文問題先由 LLM 翻成英文再檢索（回答仍用中文）
   context_authors: false  # 參考論文附上作者（最多列 10 位）；驗證題沒有改善，預設關閉
 
+digest:
+  # 每日新論文摘要（paper-radar digest）：當天入庫、帶關鍵字標記的論文，LLM 依摘要寫重點
+  tags: []               # 只收這些標記，例如 [ser, speech_llm]；空的表示 keywords 全部
+  max_papers: 60         # 每天最多幾篇（每篇呼叫一次 LLM，約 2–3 秒）
+
 evaluation:
   # 語料快照：只用這天（含，UTC）以前入庫的論文評估。資料庫每天增長，
   # 固定快照才能讓不同時間跑的評估結果互相比較；改快照日需同步檢查題庫標註。

@@ -71,6 +71,11 @@ class QAConfig(BaseModel):
     context_authors: bool = False  # 參考論文附上作者；驗證題沒有改善，預設關閉
 
 
+class DigestConfig(BaseModel):
+    tags: list[str] = Field(default_factory=list)  # 只收這些關鍵字標記；空的表示 keywords 全部
+    max_papers: int = Field(default=60, gt=0)  # 每天最多摘要幾篇（每篇呼叫一次 LLM）
+
+
 class EvaluationConfig(BaseModel):
     # 語料快照：只用這天（含，UTC）以前入庫的論文評估；None 表示用整個索引。
     # 資料庫每天增長，固定快照才能讓不同時間跑的評估結果互相比較。
@@ -87,6 +92,7 @@ class ProjectConfig(BaseModel):
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     rerank: RerankConfig = Field(default_factory=RerankConfig)
     qa: QAConfig = Field(default_factory=QAConfig)
+    digest: DigestConfig = Field(default_factory=DigestConfig)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
 
 

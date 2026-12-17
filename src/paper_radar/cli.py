@@ -17,6 +17,7 @@ from qdrant_client import QdrantClient
 
 from paper_radar import __version__
 from paper_radar.config import ProjectConfig, Settings, load_project_config
+from paper_radar.digest import build_digest, render_digest
 from paper_radar.envcheck import run_checks
 from paper_radar.evaluation.qa_eval import QARecord, format_qa_report, run_qa_eval
 from paper_radar.evaluation.questions import Question, load_questions
@@ -497,6 +498,50 @@ def eval_qa(
     out = _write_result(out_dir, "qa", result)
     typer.echo(format_qa_report(result))
     typer.echo(f"\n完整結果（含每題回答）：{out}")
+
+
+@app.command()
+def digest(
+    day: Annotated[
+        str | None, typer.Option("--date", help="入庫日 YYYY-MM-DD（UTC），預設今天")
+    ] = None,
+    out_dir: Annotated[Path | None, typer.Option(help="輸出目錄，預設 <data_dir>/digests")] = None,
+) -> None:
+    """新論文摘要：當天入庫、帶關鍵字標記的論文，由本機 LLM 依摘要寫重點，輸出 Markdown。"""
+    settings, project = _load()
+    try:
+        target = date.fromisoformat(day) if day else datetime.now(UTC).date()
+    except ValueError:
+        raise _fail(f"日期格式應為 YYYY-MM-DD：{day}") from None
+    tags = project.digest.tags or sorted(project.keywords)
+    with PaperStore(settings.resolved_db_path) as store:
+        rows = store.papers_added_on(target, tags)
+    skipped = max(0, len(rows) - project.digest.max_papers)
+    rows = rows[: project.digest.max_papers]
+    note = f"（超過上限，略過 {skipped} 篇）" if skipped else ""
+    typer.echo(f"{target}：{len(rows)} 篇{note}")
+    llm = OllamaClient(settings.ollama_url, project.qa)
+
+    def progress(i: int, n: int, arxiv_id: str) -> None:
+        typer.echo(f"  [{i}/{n}] {arxiv_id}", err=True)
+
+    try:
+        entries = build_digest(rows, llm, progress=progress)
+    except httpx.HTTPError as exc:
+        raise _fail(
+            f"呼叫 Ollama 失敗（{settings.ollama_url}，模型 {project.qa.model}）：{exc}"
+        ) from None
+    finally:
+        llm.close()
+    order = project.digest.tags or list(project.keywords)
+    text = render_digest(target, entries, order, project.qa.model)
+    if skipped:
+        text += f"\n另有 {skipped} 篇超過每日上限（digest.max_papers），沒有摘要。\n"
+    folder = out_dir or settings.data_dir / "digests"
+    folder.mkdir(parents=True, exist_ok=True)
+    out = folder / f"{target.isoformat()}.md"
+    out.write_text(text, encoding="utf-8")
+    typer.echo(f"已寫入 {out}")
 
 
 @app.command()
