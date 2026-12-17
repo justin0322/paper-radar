@@ -178,7 +178,8 @@ GPU 模型與 SQLite 連線不是 thread-safe，所有請求依序處理；Gradi
   但在測試題上 grounded 沒有變化，只有回答語言從 0.933 改善到 1.000。主要弱點仍是中文提問：3 題相關論文排第 1 仍被拒答。
 
 完整分析見 [eval/reports/qa-2026-12-11.md](eval/reports/qa-2026-12-11.md)（初版）與
-[eval/reports/qa-prompt-v2-2026-12-17.md](eval/reports/qa-prompt-v2-2026-12-17.md)（改進過程與驗證／測試對照）。
+[eval/reports/qa-prompt-v2-2026-12-17.md](eval/reports/qa-prompt-v2-2026-12-17.md)（改進過程與驗證／測試對照）；
+參考論文附上作者的實驗見 [eval/reports/qa-authors-2026-12-17.md](eval/reports/qa-authors-2026-12-17.md)（沒有改善，預設關閉）。
 
 ### 設計說明
 
