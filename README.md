@@ -16,15 +16,16 @@
 > are answered with a citation to a labeled relevant paper, all 8 unanswerable questions are
 > refused, and no answer cites a paper outside the retrieved context. No paid APIs.
 > A local Gradio web UI offers QA with linked citations, retrieval-only search and a feed of the
-> latest papers by keyword tag.
-> **Status:** data pipeline, evaluation set, retrieval + rerank, QA (CLI and web UI) and QA
-> evaluation are done.
+> latest papers by keyword tag. A daily job harvests new papers, updates the index and writes a
+> Markdown digest of keyword-matched papers summarized by the local LLM.
+> **Status:** data pipeline, evaluation set, retrieval + rerank, QA (CLI and web UI), QA
+> evaluation and the daily digest are done.
 
 追蹤 arXiv 語音／語音情緒辨識新論文的本機問答助理：用中文或英文提問，回答的每個說法附 arXiv 編號，
 找不到佐證就拒答。全部在本機執行（Ollama + Qdrant），不需要付費 API。
 
 > 目前完成：**資料管線**、**評估題庫**（30 組中英對照題）、**向量檢索＋rerank**、
-> **問答**（CLI 與網頁介面，附出處、拒答、引用檢查）與**問答評估**。
+> **問答**（CLI 與網頁介面，附出處、拒答、引用檢查）、**問答評估**與**每日新論文摘要**。
 
 ![網頁介面：問答分頁，回答附 arXiv 出處，★ 為回答有引用的參考論文](docs/images/web-ui.jpg)
 
@@ -52,6 +53,8 @@ Ollama（qwen3:8b，temperature 0、固定 seed）只根據前 6 篇摘要回答
 引用檢查：標出未附出處的回答、引用了檢索結果以外編號的回答
    ▼
 介面：CLI（search / ask）、Gradio 網頁（問答、檢索、最新論文）
+
+每日排程：fetch-daily → index（增量）→ digest（當天入庫、符合關鍵字的論文，LLM 依摘要寫重點）
 ```
 
 ## 需求
@@ -96,8 +99,17 @@ uv run paper-radar stats
 
 ### 每日排程（Windows + WSL）
 
-WSL 閒置時會自動關機，所以由 Windows 工作排程器每天叫醒 WSL 執行 `scripts/fetch_daily.sh`
-（log：`data/logs/fetch-daily-YYYY-MM.log`）。只在登入時執行、不需系統管理員權限；錯過時間會在下次登入後補跑。
+`scripts/daily.sh` 依序執行三步（log：`data/logs/daily-YYYY-MM.log`）：
+
+1. `fetch-daily`：增量抓取
+2. `index`：把新增或更新的論文寫進向量索引
+3. `digest`：產生新論文摘要 `data/digests/YYYY-MM-DD.md`
+
+索引與摘要需要 Qdrant 與 Ollama：容器沒在跑時腳本會先啟動，做完再停掉，維持原本的狀態；
+某一步失敗不會擋住後面的步驟。只想抓取時用 `scripts/daily.sh --fetch-only`。
+
+WSL 閒置時會自動關機，所以由 Windows 工作排程器每天叫醒 WSL 執行這支腳本。
+只在登入時執行、不需系統管理員權限；錯過時間會在下次登入後補跑。
 
 ```powershell
 # 註冊（預設每天 09:00）；-Time 10:30 可改時間，-Unregister 移除
@@ -105,7 +117,20 @@ powershell -ExecutionPolicy Bypass -File \\wsl.localhost\Ubuntu-24.04\home\<user
 ```
 
 arXiv 約在台灣時間 09:00 公告新論文，OAI-PMH 可能稍晚才更新；增量每次會從上次抓到的日期（含當天）
-重抓，所以當天沒趕上的紀錄隔天會補到。原生 Linux 可直接用 cron 執行 `scripts/fetch_daily.sh`。
+重抓，所以當天沒趕上的紀錄隔天會補到。原生 Linux 可直接用 cron 執行 `scripts/daily.sh`。
+（舊的 `scripts/fetch_daily.sh` 保留為相容入口，會轉給 `daily.sh`。）
+
+### 新論文摘要
+
+```bash
+uv run paper-radar digest                    # 今天（UTC）入庫的論文
+uv run paper-radar digest --date 2026-12-16  # 指定入庫日
+```
+
+- 只收帶關鍵字標記的論文（`config.yaml` 的 `digest.tags`，預設全部標記），依標記分組，每天最多 60 篇。
+- 每篇由本機 LLM 只根據 arXiv 摘要寫 2–3 句繁體中文重點（問題、方法、主要結果），附連結、作者與分類。
+- 作者名中的 LaTeX 轉成 Unicode（例如 `Bj\"orn` → Björn）。
+- 輸出放在 `data/`，不會提交到 git。8B 模型偶爾會寫錯細節，檔頭會註明以原文為準。
 
 ## 檢索與問答指令
 
@@ -209,7 +234,8 @@ uv run ruff check . && uv run ruff format --check .
 - [x] 以獨立驗證題調整 prompt 與中文查詢翻譯，測試題只用來報告最終結果
 - [x] 網頁介面：Gradio（問答、檢索、最新論文）
 - [x] GitHub Actions CI：每次 push 執行 ruff 與離線單元測試（Python 3.11／3.12）
-- [ ] Agent 工具、MCP server、新論文摘要
+- [x] 每日排程：抓取、增量索引、新論文摘要
+- [ ] Agent 工具、MCP server
 
 ## 資料使用
 
