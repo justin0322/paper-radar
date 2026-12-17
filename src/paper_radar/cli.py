@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
 import os
 import subprocess
+import sys
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
@@ -542,6 +544,44 @@ def digest(
     out = folder / f"{target.isoformat()}.md"
     out.write_text(text, encoding="utf-8")
     typer.echo(f"已寫入 {out}")
+
+
+@app.command("mcp")
+def mcp_serve() -> None:
+    """啟動 MCP server（stdio），讓 Claude Desktop 等 MCP client 檢索與問答（需要 --extra mcp）。"""
+    try:
+        from paper_radar.agent_tools import PaperRadarTools, ToolError, ToolSettings
+        from paper_radar.mcp_server import build_server
+    except ImportError:
+        raise _fail("缺少 MCP 套件，請先執行：uv sync --extra embed --extra mcp") from None
+    # stdout 是 MCP 協定通道：記錄一律寫 stderr，載入模型時第三方套件的 print 也轉到 stderr
+    _setup_logging(verbose=False)
+    settings, project = _load()
+
+    def make_retriever() -> Retriever:
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                return _make_retriever(store, rerank=True)
+        except typer.Exit:
+            raise ToolError(
+                f"向量索引無法使用（Qdrant：{settings.qdrant_url}），請確認 docker compose 已啟動"
+            ) from None
+
+    def make_llm() -> OllamaClient:
+        return OllamaClient(settings.ollama_url, project.qa)
+
+    tool_settings = ToolSettings(
+        default_retrieval=project.qa.retrieval,
+        context_k=project.qa.context_k,
+        prompt_version=project.qa.prompt_version,
+        translate=project.qa.translate_query,
+        include_authors=project.qa.context_authors,
+        keywords=project.keywords,
+        digest_dir=settings.data_dir / "digests",
+    )
+    with PaperStore(settings.resolved_db_path, check_same_thread=False) as store:
+        tools = PaperRadarTools(store, tool_settings, make_retriever, make_llm)
+        build_server(tools).run("stdio")
 
 
 @app.command()

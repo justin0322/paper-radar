@@ -20,7 +20,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: uv sync --locked
+        run: uv sync --locked --extra mcp
       - name: Lint
         run: uv run ruff check .
       - name: Format check

@@ -25,6 +25,9 @@ embed = [
 web = [
     "gradio>=5",
 ]
+mcp = [
+    "mcp>=2.3",
+]
 
 [project.scripts]
 paper-radar = "paper_radar.cli:app"
